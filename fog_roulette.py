@@ -1,0 +1,240 @@
+r"""Fog Roulette - desktop app for Windows 11 (Python + tkinter + Pillow).
+
+START HERE. This file starts the app; the code itself is in the fogroulette folder. Below is
+first what the app does, then a map of the code, so you can find your way around on your own.
+
+Setup (once):   pip install pillow          Run:   python fog_roulette.py  (or double-click it)
+Tests:          run_tests.bat               .exe:  build_exe.bat  (makes dist\FogRoulette\)
+
+
+WHAT THE APP DOES
+-----------------
+- Settings (top right) has seven tabs: Characters (resource locations, characters without
+  an image, lists), Gameplay (lives, completion progress, Undo bar on/off and its time),
+  Sound (main switch and volume, and four sound groups - Rolling, Results, Actions,
+  Shortcuts - each with its own switch and volume, every sound with its own switch, a
+  play button and "File..." to use a WAV file of yours instead), Statistics
+  (Match History on/off, Rolling History),
+  Appearance (headline, font, location tags, window size and frame, app icon), Data
+  (Backup & Restore, Problem Log) and About (version, credits).
+- Only one copy of the app runs at a time; starting it again brings the open window forward.
+- The text uses Roboto Bold by default (bundled in fogroulette\fonts, nothing to install);
+  another font can be chosen in Settings > Appearance (applies after a restart).
+- Name every image like "01 The Trapper.png": a number from 0 to 10000, a space (or
+  underscore, dash, dot), then the name. The number only sets the order, by its value (2
+  comes before 10; 1, 01 and 001 all work). It is shown as "The Trapper". Images named
+  differently are skipped.
+- Every .zip in %APPDATA%\FogRoulette\resources (your resources folder) is loaded
+  automatically as a location by itself (Settings > Characters > Open Resources Folder).
+  build_exe.bat builds them into the program, where they are read as built-in zips (see
+  Program). Any location can be disabled in Settings without losing its progress.
+- Alternate styles: a subfolder called alternates next to the images. "01 The Trapper.png"
+  in it is the first alternate, "01 The Trapper_.png" the second, ... and a ! gives an
+  alternate its own name ("01 The Trapper!The Krampus.png"). Switch with the little arrows
+  button on a character.
+- Roll / Reroll flips through the characters that are not completed yet and slows down
+  until one is selected. After the game, press Won! or Lost! for the selected character.
+- Completion Progress (optional): Won! also ticks the character off (the button then reads
+  "Undo Won") and the progress bar counts them. Lives (optional): a counter under the
+  buttons; Lost! also takes one life, and a pop-up appears when the last one is gone. Both
+  can be toggled with the little heart and trophy buttons on the main portrait; Won! and
+  Lost! work either way.
+- Statistics: every Won! and Lost! is recorded with its character, per list (optionally every
+  roll too). The Statistics button next to Excluded opens it: games, per-character stats,
+  win rate, streaks, finished runs, a list filter, CSV export and Reset Statistics (one list).
+  Right-click an entry there to delete just that one.
+- Click a character to select it, double-click for Won!, right-click for more
+  (exclude it, add it to a list, switch style). Excluded characters are never rolled and not
+  counted; the Excluded button next to the list menu brings them back. After Exclude and
+  Won! / Lost! an Undo bar appears for a few seconds (6 by default) (Ctrl+Z does the same).
+- The search box above the grid shows only the characters whose name contains the text. The
+  three-dots button below it sorts the grid: by number, name, location, not completed first
+  or recently added, and in reverse order.
+- A location that was moved (or whose drive letter changed) gets a Relocate... button in
+  Settings, which keeps its list and progress.
+- Every character and every resource location has a permanent id, so renumbering or
+  renaming image files keeps their progress, lists, style and history. The same name in
+  two locations is two characters with a small location tag (Settings > Appearance >
+  Location Tags: for same names, on by default, or for all characters); two images with
+  the same name in one location make the app ask once: two characters, or one with an
+  alternate. Two characters of one name in one location get the file's number in
+  their tag ("Killers #03"; Numbers for Same-Name Characters, on by default).
+- A character whose image is gone keeps its progress and shows a placeholder picture (drawn
+  by the app, nothing is written to your folders). One message after start-up says what
+  changed; Settings > Characters can exclude such characters automatically and opens the
+  Unmatched Characters window, where a renamed image is linked to its character.
+- The version number is at the bottom right; Settings > About shows it, who made the app and
+  the license (EUPL).
+  It goes up with every change (fogroulette\version.py).
+- Lists: switch the list above the grid; each list has its own progress, lives and excluded
+  characters.
+- Keyboard: Space = Roll / Reroll, Enter = Won!, Ctrl+Z = Undo (while the Undo bar is
+  shown), Ctrl+F = search, Esc in the search box = clear it.
+
+Your data:  %APPDATA%\FogRoulette\state.json    settings, the order of lists and locations
+                                                (written safely, with state.json.bak as an
+                                                automatic safety copy)
+            %APPDATA%\FogRoulette\sound.json    the sound settings
+            %APPDATA%\FogRoulette\saves\       a subfolder per list with one file per run: its
+                                                matches, completed characters and lives
+            %APPDATA%\FogRoulette\locations\   one file per resource location (path, disabled,
+                                                same-name answers), "<name> (<location id>).json"
+            %APPDATA%\FogRoulette\lists\       one file per list: members and excluded characters,
+                                                named "<list name> (<list id>).json"
+            %APPDATA%\FogRoulette\characters\  a subfolder per location with one file per
+                                                character: "01 The Trapper (<character id>).json"
+            %APPDATA%\FogRoulette\statistics\  the Statistics, one file per list,
+                                                named "<list name> (<list id>).json"
+            %APPDATA%\FogRoulette\resources\   your .zip files (each one a location)
+            %APPDATA%\FogRoulette\sounds\      <name>.wav replaces one of the app's own sounds
+                                                (chosen with File... in Settings, or dropped in)
+            %APPDATA%\FogRoulette\logs\        errors.log, the Problem Log (Settings > Data)
+            %APPDATA%\FogRoulette\sound cache\  WAV files made for playing (rebuilt any time)
+            %LOCALAPPDATA%\FogRoulette\cache    picture previews (safe to delete any time)
+Program:    build_exe.bat makes the folder dist\FogRoulette (FogRoulette.exe + _internal)
+            and "Fog Roulette <version>.zip" to share it. The zips and WAVs of YOUR
+            resources and sounds folders (above) are packed into _internal\resources and
+            _internal\sounds. The program reads them from there: built-in zips and default
+            sounds (config.py, program_folder). A built-in zip and one in your resources
+            folder are separate locations even with the same name; Settings can disable
+            either (Disable/Enable on every location). A sound in your sounds folder wins
+            over the default one. Running as a script, only the folders above are used.
+
+
+MAP OF THE CODE  (fogroulette folder)
+-------------------------------------
+The main window is ONE class, FogRoulette in app.py. Its methods are spread over several files
+by topic; each of those files holds a "mixin" - a class that only contributes methods - and
+FogRoulette inherits from all of them. So inside any of these files, `self` is always the one
+main window, and a method from one file can call any method from another one.
+
+  Parts of the main window (mixins)
+    app.py        FogRoulette itself: start-up order, the loading window, the main layout,
+                  closing the app
+    window.py     the borderless window: title bar, moving, resizing, maximize, window sizes,
+                  remembering size and position, several monitors, Windows-specific calls
+    state.py      saving and loading, backup & restore, the problem log
+    locations.py  resource locations (folders and zips), scanning them, alternate styles
+    lists.py      lists, adding/removing characters, the Excluded window
+    grid.py       the character grid: pictures (made in the background), drawing, the mouse,
+                  the search box
+    game.py       rolling, Won! / Lost!, lives, resetting, the pop-ups during a game, the
+                  Undo bar and the finished runs
+    characters.py permanent ids for characters: matching images to them (renumbered files
+                  keep their progress), the files in the characters folder, the location
+                  tag and the question about two images with the same name
+    saves.py      the save files: every run of every list with its matches
+    history.py    the history: every Won! / Lost! (and roll) per list (one file each in the
+                  history folder), and the Statistics window (button next to Excluded)
+    dialogs.py    message boxes, text input, menus, centring windows
+    settings.py   the Settings window with its seven tabs (Characters, Gameplay, Sound,
+                  Statistics, Appearance, Data, About)
+
+  Helpers without a window of their own
+    version.py    the version number, the only place where it is written
+    config.py     where files live, the problem log, safe file writing, basic constants
+    theme.py      colours and sizes, the screen scale (px / font for sharp high-DPI screens),
+                  the app font (Roboto Bold by default; the font files are in fonts\)
+    graphics.py   every picture of the interface (rounded cards, frames, icons, symbols),
+                  drawn with Pillow
+    images.py     the character images: name format, zips, the preview cache, grid pictures
+    sound.py      the sound effects: made by the app itself, or WAV files you choose;
+                  prepared in a background thread
+    widgets.py    hand-drawn widgets: buttons, slider, panels, the big portrait, title bar,
+                  loading window, the Undo bar
+    instance.py   lets only one copy of the app run; a second start brings it to the front
+
+  Next to this file
+    tests\         the automatic tests (run_tests.bat); tests\README.txt says what they check
+    build_exe.bat  builds the program folder with PyInstaller; run_tests.bat runs the tests
+
+
+WHAT HAPPENS WHEN THE APP STARTS  (FogRoulette.__init__ in app.py, in this order)
+  0. main() (bottom of this file) first makes sure no other copy runs (instance.py); a
+     second start only brings the running window to the front and quits.
+  1. The bundled Roboto font is loaded (theme.py), the main window is created but kept
+     hidden, and the small loading window appears.
+  2. state.json is read (state.py) and the window gets its saved size and position (window.py).
+  3. The sounds start being prepared in the background (sound.py).
+  4. All buttons, panels and the grid are built (build_ui in app.py).
+  5. Every resource location is read (scan_folder in locations.py). The grid pictures are then
+     made by worker threads (grid.py); the loading bar follows their progress. The
+     loading window names each step: every resource location being read, matching the
+     characters, the picture just loaded, the sounds being prepared (app.py,
+     loading_state / loading_step).
+  6. When everything is ready, the loading window closes and the main window fades in.
+After that, tkinter's mainloop waits for clicks and keys and calls the matching methods.
+
+WHAT HAPPENS ON A ROLL  (game.py)
+  start_roll picks the winner at random FIRST, then builds a list of 24-32 characters to flip
+  through that ends on it. roll_tick shows them one by one with growing pauses (the slowing
+  animation); finish_roll shows the result, plays the landing sound and saves.
+
+WHEN IS SAVED?  After every change (a click on Won!, a new list, a setting ...) through
+  save_state in state.py, and once more when the app is closed. The history has its own
+  file, written by save_history in history.py whenever an entry is added or removed.
+
+
+RULES THAT KEEP THE APP WORKING  (read before changing code)
+  - Only the main thread may touch the window or anything of tkinter. The worker threads in
+    grid.py only work with Pillow images; the main thread turns them into window pictures.
+  - Keep a reference to every PhotoImage (the pictures tkinter shows) for as long as it is
+    shown, e.g. in a list or dict. Otherwise Python deletes it and the picture goes blank.
+  - Never do slow work directly in a click handler: the window freezes until it is done. Use
+    self.after(...) (do it a little later, on the main thread) or the worker threads.
+  - Run run_tests.bat after a change; it takes about four minutes and checks the important parts.
+"""
+import os
+import sys
+
+# The app's code is in the fogroulette folder next to this file (also when Python is started
+# in a mode that does not look next to the script by itself).
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import fogroulette  # noqa: E402,F401  (checks first that Pillow is installed)
+# Everything is re-exported here, so tools and tests can keep using fog_roulette.<name>.
+from fogroulette import config, theme, graphics, images, sound, widgets, app, characters, saves, state  # noqa: E402,F401
+from fogroulette.config import *  # noqa: F401,F403
+from fogroulette.version import VERSION  # noqa: E402,F401
+from fogroulette.theme import *  # noqa: F401,F403
+from fogroulette.graphics import *  # noqa: F401,F403
+from fogroulette.images import *  # noqa: F401,F403
+from fogroulette.sound import *  # noqa: F401,F403
+from fogroulette.widgets import *  # noqa: F401,F403
+from fogroulette.app import FogRoulette  # noqa: E402
+from fogroulette.config import log_error  # noqa: E402
+from fogroulette.graphics import export_icon  # noqa: E402
+from fogroulette.instance import SingleInstance  # noqa: E402
+
+
+def main():
+    """Starts the app and runs it until the window is closed."""
+    def excepthook(kind, value, tb):           # a problem that stops the app still leaves a trace
+        """Writes an error that ends the app into the problem log, then shows it as usual."""
+        log_error("The app stopped with an error", value)
+        sys.__excepthook__(kind, value, tb)
+    sys.excepthook = excepthook
+    # Only one copy at a time (instance.py). A second start asks the running copy to come to
+    # the front and quits at once, before any window is built.
+    lock = SingleInstance()
+    if not lock.acquire():
+        lock.signal_other()
+        return
+    try:
+        window = FogRoulette()                 # builds everything (see "WHAT HAPPENS WHEN ...")
+        window.instance = lock
+        window.watch_instance()                # answers later starts by showing this window
+        window.mainloop()                      # waits for clicks and keys until the window closes
+        del window                             # window objects are cleaned up on this thread
+        import gc
+        gc.collect()
+    finally:
+        lock.release()                         # (restart_app already did this; no harm twice)
+
+
+# Runs only when this file is started directly (not when the tests import it).
+if __name__ == "__main__":
+    if len(sys.argv) > 2 and sys.argv[1] == "--export-icon":   # used by build_exe.bat
+        export_icon(sys.argv[2])
+        raise SystemExit(0)
+    main()
