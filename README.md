@@ -1,13 +1,44 @@
-# Fog-Roulette
-Picks a random character for your next game and keeps track of your progress, lives and history
+# Fog Roulette
 
 This was made by Draeskh and ClaudeAI
 
+Copyright Draeskh, 22.12.26, licensed under the [EUPL](https://interoperable-europe.ec.europa.eu/collection/eupl/eupl-text-eupl-12)
 
+---
 
+**Prototype.** A Windows desktop app that picks a random character for your next game and keeps
+track of your progress, lives and statistics.
 
+## Run
 
+You need Windows and [Python 3](https://www.python.org/downloads/).
 
+```
+pip install pillow
+python fog_roulette.py
+```
 
+## Add characters
 
-copyright Draeskh, 22.12.26, licensed under the EUPL
+No character images are included. Open **Settings > Characters** and add a folder or zip file
+with your own images, named with a number and the character's name:
+
+```
+01 The Trapper.png
+02 The Wraith.png
+```
+
+The number only sets the order. Settings explains the format in full, including alternate styles.
+
+## Build and test
+
+- `build_exe.bat` builds the program folder `dist\FogRoulette`. It also packs in the zips and
+  sounds from your own `%APPDATA%\FogRoulette` folder.
+- `run_tests.bat` runs the tests.
+
+A guide to the code is at the top of `fog_roulette.py`.
+
+## Third-party
+
+The bundled Roboto font is licensed under the Apache License 2.0
+(`fogroulette/fonts/LICENSE-Roboto.txt`).
