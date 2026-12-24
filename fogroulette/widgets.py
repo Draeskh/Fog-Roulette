@@ -25,7 +25,7 @@ app.py creates most of these widgets when it builds the main window; settings.py
 dialogs.py and locations.py create RoundButtons too; window.py uses TitleBar and user32;
 dialogs.py uses user32. Widgets that need the app get it as `app` (the one FogRoulette main
 window) and call its methods, e.g. app.get_tile (grid.py) for the portrait picture,
-app.open_lives_menu and app.toggle_shortcut (game.py), app.open_style_menu (locations.py),
+app.mode.toggle_shortcut (the open gamemode, gamemodes.py), app.open_style_menu (locations.py),
 app.edge_hit / app.zoom (window.py). The pictures come from graphics.py, colours and sizes
 from theme.py. This file does not import app.py, so there is no import loop.
 
@@ -131,24 +131,25 @@ class FitFonts:
 class LivesPanel(tk.Canvas):
     """The lives counter under the buttons: a heart, "2 / 3" and a red progress bar.
 
-    Created in app.py. game.refresh_lives feeds it with set_lives. A click opens the lives
-    menu (restore a life / reset lives, game.open_lives_menu) just below the panel.
+    Created by a gamemode with lives (roulette.py); its refresh_lives feeds the panel with
+    set_lives. A click opens the lives menu (restore a life / reset lives, open_lives_menu of
+    the gamemode) just below the panel.
     It shares its layout with StatsPanel (graphics.panel_metrics), so both look like a pair.
     """
 
-    def __init__(self, parent, app):
-        """parent: the frame it is placed in. app: the main window (for the lives menu)."""
+    def __init__(self, parent, mode):
+        """parent: the frame it is placed in. mode: the gamemode (for the lives menu)."""
         super().__init__(parent, height=px(PANEL_HEIGHT), bg=BG, highlightthickness=0,
                          cursor="hand2")
         # refs: the PhotoImages currently drawn (kept alive, see the module docstring)
-        self.app, self.left, self.total, self.refs = app, 0, 0, []
+        self.left, self.total, self.refs = 0, 0, []
         self.enabled = True                       # greyed out while lives are switched off
         # Used to measure the width of the big number; must match count_font in panel_metrics
         self.f_count = tkfont.Font(font=font(22, True))
         self.bind("<Configure>", lambda e: self.redraw())
         # The menu opens at the panel's lower-left corner on the screen, 4 px below it
-        self.bind("<Button-1>", lambda e: app.open_lives_menu(self.winfo_rootx(),
-                                                            self.winfo_rooty() + self.winfo_height() + px(4)))
+        self.bind("<Button-1>", lambda e: mode.open_lives_menu(self.winfo_rootx(),
+                                                             self.winfo_rooty() + self.winfo_height() + px(4)))
 
     def set_lives(self, left, total, enabled=True):
         """Shows `left` of `total` lives; enabled=False greys the panel out.
@@ -768,8 +769,8 @@ class PortraitView(tk.Canvas):
 
     Draws the picture in a coloured frame with a glow, the name plate, a status "chip"
     (Completed / Not completed yet / ROLLING...), the styles button (top right, when the
-    character has alternate pictures) and two small shortcut buttons (lower right) that
-    switch lives and completion tracking on or off. Also plays the confetti (burst).
+    character has alternate pictures) and two small shortcut buttons (lower right) of
+    the open gamemode (Roulette: lives and completion tracking on or off). Also plays the confetti (burst).
     grid.show_character calls show(); everything is drawn in redraw().
     """
     # How many sized pictures the card keeps (self.sized_images). 80: one roll shows up to
@@ -830,11 +831,11 @@ class PortraitView(tk.Canvas):
         self.set_short_hover(kind)
 
     def on_click(self, event):
-        """Left click: a shortcut button toggles lives / completion (game.toggle_shortcut);
+        """Left click: a shortcut button toggles lives / completion (the gamemode's toggle_shortcut);
         the styles button opens the style menu just below it (locations.open_style_menu)."""
         kind = self.over_short(event.x, event.y)
         if kind:
-            self.app.toggle_shortcut(kind)
+            self.app.mode.toggle_shortcut(kind)
             return
         if self.name and self.over_alt(event.x, event.y):
             # winfo_rootx/y: where this canvas is on the screen; the menu needs screen
@@ -857,7 +858,7 @@ class PortraitView(tk.Canvas):
     def redraw(self):
         """Draws the whole card again at its current size and state.
 
-        Called on resize, by show(), when the shortcut hover changes, and by game.py when
+        Called on resize, by show(), when the shortcut hover changes, and by the gamemode when
         lives are switched on or off. Only items tagged "ui" are deleted, so confetti that
         is flying right now is not interrupted.
         """
@@ -929,9 +930,9 @@ class PortraitView(tk.Canvas):
         if self.mode == "rolling":
             text, fg = "ROLLING...", self.colors[0]
         elif self.mode == "done":
-            text, fg = "Completed", GREEN
+            text, fg = self.app.mode.status_text(True), GREEN
         elif self.mode == "open":
-            text, fg = "Not completed yet", MUTED
+            text, fg = self.app.mode.status_text(False), MUTED
         else:
             if self.app.characters:
                 text = "Press Roll to pick a character"
@@ -952,11 +953,10 @@ class PortraitView(tk.Canvas):
         cyy = ny + px(46)
         add(rounded_img(cw, ch, ch // 2, chip_fill), cx, cyy)
         self.create_text(cx, cyy, text=text, fill=fg, font=font(12, True), tags="ui")
-        # Two 30 px buttons, 14 px from the lower-right corner, 8 px apart, drawn from right
-        # to left: completion (trophy) on the right, lives (heart) to its left
+        # The gamemode's shortcut buttons: 30 px, 14 px from the lower-right corner, 8 px apart,
+        # drawn from right to left (Roulette: the trophy on the right, the heart to its left)
         ss, sx, sy = px(30), w - px(14) - px(30), h - px(14) - px(30)     # shortcuts, lower right
-        for kind, on in (("completion", self.app.completion_enabled),
-                         ("lives", self.app.lives_enabled)):
+        for kind, on in self.app.mode.shortcuts():
             self.short_rects[kind] = (sx, sy, sx + ss, sy + ss)
             add(shortcut_img(kind, ss, bool(on), self.short_hover == kind), sx, sy, "nw")
             sx -= ss + px(8)
@@ -973,7 +973,7 @@ class PortraitView(tk.Canvas):
     def burst(self, palette, count=48):
         """Confetti: `count` small squares fly out of the picture's centre and fall down.
 
-        palette: the colours to pick from. Called by game.py when a roll ends and when a
+        palette: the colours to pick from. Called when a roll ends (game.py) and by the gamemode when a
         character is marked completed. Each burst gets its own random tag (on top of the
         shared "confetti" tag), so several bursts can run at once and each one deletes
         only its own pieces at the end.

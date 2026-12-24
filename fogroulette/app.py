@@ -12,7 +12,7 @@ Main parts, in the order they appear
     3. __init__: the start-up, step by step. It sets every attribute the mixins use, reads
        the saved settings, places the window, shows the loading window, builds the screen
        and starts scanning the image folders.
-    4. build_search, build_ui and layout_left: create the widgets of the main screen
+    4. build_search and build_ui: create the widgets of the main screen
        (build_search: the search box above the grid; build_ui also adds the Statistics
        button next to Excluded, the Undo bar and the version number at the bottom right).
     5. The loading flow: set_stage, loading_center, loading_state, loading_ready,
@@ -21,7 +21,7 @@ Main parts, in the order they appear
 
 Important ideas for newcomers
     * Mixin: a class that only holds methods and is never used on its own. FogRoulette
-      inherits from eleven of them (WindowMixin from window.py, StateMixin from state.py,
+      inherits from twelve of them (WindowMixin from window.py, StateMixin from state.py,
       GridMixin from grid.py, and so on) plus tk.Tk. So all their methods end up on one
       object. Inside any mixin, `self` is this main window. A method in grid.py can call
       self.save_state() from state.py as if it were defined in the same file.
@@ -54,8 +54,10 @@ from .theme import ACCENT, ACCENT2, BG, BORDER, CARD, DEFAULT_HEADLINE, DIM, HEA
 from .graphics import DEFAULT_ICON, gradient_strip
 from .images import ImageStore
 from .sound import SoundFx
-from .widgets import DotsButton, FitFonts, LivesPanel, PortraitView, RoundButton, Splash, StatsPanel, TitleBar, UndoBar
+from .widgets import DotsButton, FitFonts, PortraitView, RoundButton, Splash, TitleBar, UndoBar
 from . import theme
+from .gamemodes import ModesMixin
+from .roulette import Roulette
 from .window import WindowMixin
 from .state import StateMixin
 from .grid import GridMixin
@@ -71,16 +73,22 @@ from .characters import CharactersMixin
 
 # The mixins are listed before tk.Tk on purpose: Python looks up a method in the classes from
 # left to right, so a mixin method wins over a tk.Tk method with the same name.
+# Every gamemode, in the order of the drop-down; the first one is open at the first start. How to
+# add one is explained in gamemodes.py.
+GAMEMODES = [Roulette]
+
+
 class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixin,
                   LocationsMixin, CharactersMixin, ListsMixin, GameMixin, SavesMixin,
-                  HistoryMixin, tk.Tk):
+                  HistoryMixin, ModesMixin, tk.Tk):
     """The Fog Roulette main window: one tk.Tk window plus the methods of all the mixins.
 
     Created once by fog_roulette.py (and by the tests). Every mixin method runs with `self`
     set to this object, so all shared data lives in the attributes set in __init__.
     """
 
-    # completed / archived (excluded) / current always belong to the list that is open
+    # completed / archived (excluded) / current always belong to the list that is open;
+    # completed and current also to the open gamemode
     @property
     def cur_list(self):
         """The data dict of the list that is open right now (see config.new_list_data)."""
@@ -88,13 +96,8 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
 
     @property
     def completed(self):
-        """The set of completed character ids of the open list."""
-        return self.cur_list["completed"]
-
-    @completed.setter
-    def completed(self, value):
-        """Replaces the completed characters of the open list (any iterable becomes a set)."""
-        self.cur_list["completed"] = set(value)
+        """The set of completed character ids of the open list in the open gamemode."""
+        return self.mode.completed
 
     @property
     def archived(self):
@@ -108,13 +111,14 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
 
     @property
     def current(self):
-        """The id of the character selected in the open list (None when nothing is)."""
-        return self.cur_list["current"]
+        """The id of the character selected in the open list in the open gamemode (None when
+        nothing is)."""
+        return self.mode.current
 
     @current.setter
     def current(self, value):
-        """Sets the selected character of the open list."""
-        self.cur_list["current"] = value
+        """Sets the selected character of the open list in the open gamemode."""
+        self.mode.progress()["current"] = value
 
     # These four switches are class attributes, so tests can change them (tests/helpers.py
     # sets SPLASH_MIN = 0 and FADE = False) before creating the window. Splash.tick in
@@ -176,7 +180,7 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         # The smallest allowed size. min() keeps it within small screens; the 80 px leave room
         # for the taskbar and the title bar.
         self.minsize(min(px(1000), self.winfo_screenwidth()),
-                     min(px(600), self.winfo_screenheight() - 80))
+                     min(px(652), self.winfo_screenheight() - 80))
         self.configure(bg=BG)
 
         # A dark, thin scrollbar style for ttk.Scrollbar (used by the grid and other windows).
@@ -232,7 +236,8 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         # (file path, text)}, and location id -> (file path, text). old_char_files: files from
         # before version 0.1.3 that save_registry replaces.
         self.chars_written, self.locs_written, self.old_char_files = {}, {}, []
-        self.saves_written = {}             # list id -> (file path, text) of its run (saves.py)
+        # (gamemode key, list id) -> (file path, text) of its run (saves.py)
+        self.saves_written = {}
         self.sound_written = None           # the text of sound.json as last written (state.py)
         self.chars_save_failed = False      # True after a failed save was reported in the log
         self.taken_ids = None               # every character id in use (new_char_id)
@@ -273,14 +278,15 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         self.archive_refs = []
         self.restore_all_button = None
         self.sound = SoundFx()
-        self.lives_enabled = False          # setting: count lives
-        self.lives_max = 3                  # setting: how many lives a list starts with
-        self.lives_toggle = self.lives_value = None
-        self.completion_enabled = True      # setting: progress bar; Won! also completes
-        self.completion_toggle = None
+        # The gamemodes (gamemodes.py): one object per gamemode by its key, and the open one.
+        # Their settings, buttons and rules are in these objects.
+        self.modes = {cls.key: cls(self) for cls in GAMEMODES}
+        self.mode = self.modes[GAMEMODES[0].key]
+        self.mode_button = None             # the gamemode drop-down above the portrait
+        self.lives_toggle = self.lives_value = None        # the Lives card in Settings
+        self.completion_toggle = None                      # the Completion Progress card
         self.headline = DEFAULT_HEADLINE    # setting: the title above the main portrait
         self.headline_label = self.headline_var = None
-        self.lost_dialog_open = False
         self.used_backup = False            # the settings file was damaged and the backup was used
         self.save_failed = False            # a failed save was already reported
         self.headline_save_job = None       # a headline change waiting to be saved (settings.py)
@@ -294,8 +300,6 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         self.error_shown = False            # a problem notice was already shown this run
         self.log_label, self.log_buttons = None, None
         self.rescan_label, self.rescan_job = None, None
-        # Guard for layout_left (True once the left column has been packed).
-        self._left_state = None
         self.sound_toggle = None
         self.volume_label = None
         self.volume_slider = None
@@ -373,7 +377,7 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         self.sort_by, self.sort_reverse = "number", False
         self.grid_tag_row = False           # True while a grid card shows a location tag
         # The history (history.py): games = every Won!/Lost! (and roll), runs = finished runs
-        # (won, lost, reset; game.py), both oldest first. Saved per list in the statistics folder.
+        # (won, lost, reset; roulette.py), both oldest first. Saved per gamemode and list.
         self.games, self.runs = [], []
         self.history_enabled = True         # setting: record the history at all
         self.roll_history = False           # setting: also record every roll result
@@ -419,9 +423,10 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         self.set_stage(4)
         self.refresh_all()
         self.after_idle(self.draw_grid)
-        # Space = Roll and Enter = Won!, except while typing in a text box (the search).
-        self.bind("<space>", lambda e: None if isinstance(e.widget, tk.Entry) else self.start_roll())
-        self.bind("<Return>", lambda e: None if isinstance(e.widget, tk.Entry) else self.mark_completed())
+        # Space and Enter do what the open gamemode says (Roulette: Roll and Won!), except while
+        # typing in a text box (the search).
+        self.bind("<space>", lambda e: None if isinstance(e.widget, tk.Entry) else self.mode.on_space())
+        self.bind("<Return>", lambda e: None if isinstance(e.widget, tk.Entry) else self.mode.on_enter())
         # Ctrl+F jumps into the search box.
         self.bind("<Control-f>", lambda e: self.search_entry.focus_set())
         self.bind("<Control-F>", lambda e: self.search_entry.focus_set())
@@ -498,10 +503,10 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         """Creates all widgets of the main window. Called once from __init__.
 
         Layout: (custom title bar or a thin colour stripe), a header with the headline and
-        the Settings button, then the main area: the left column (portrait, buttons, lives,
-        progress) and the right side (list menu, Excluded button, hint and the character grid).
-        The Roll/Won!/Lost!/Reset buttons call methods of game.py; the grid events go to
-        grid.py.
+        the Settings button, then the main area: the left column (the gamemode drop-down, the
+        portrait and the panel of the open gamemode) and the right side (list menu, Excluded button, hint and the character grid).
+        The buttons under the portrait belong to the gamemode (gamemodes.py, roulette.py); the
+        grid events go to grid.py.
         """
         if not self.frameless:        # (the borderless window has the same thin border on every side)
             # With the normal Windows frame: a 4 px colour gradient across the top.
@@ -540,34 +545,22 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         main = tk.Frame(self, bg=BG)
         main.pack(fill="both", expand=True, padx=px(24), pady=(0, px(24)))
 
-        # Left column, top to bottom: portrait, 2x2 buttons, lives, completion progress. The
-        # bottom parts are packed first so they can never be pushed out of the window by a
-        # large portrait (see layout_left; lives and progress are greyed out while switched off).
+        # Left column, top to bottom: the gamemode drop-down, the portrait, the panel of the
+        # open gamemode (its buttons and bars). The panel is packed before the portrait, so it
+        # can never be pushed out of the window by a large portrait (show_mode_panel).
         # The column is a fixed 400 px wide (scaled); the headline box above uses the same width.
         left = tk.Frame(main, bg=BG, width=px(400))
         left.pack(side="left", fill="y")
         left.pack_propagate(False)
-        self.stats = StatsPanel(left)
-        self.lives_panel = LivesPanel(left, self)
-        btns = self.btns_frame = tk.Frame(left, bg=BG)
-        # Two equal columns and rows: uniform= makes the grid give them exactly the same size.
-        for i in range(2):
-            btns.columnconfigure(i, weight=1, uniform="col")
-            btns.rowconfigure(i, weight=1, uniform="row")
-        # Half the space between two buttons; each button gets it on its inner side.
-        gap = px(5)
-        self.roll_button = RoundButton(btns, "Roll", self.start_roll, "primary", height=px(48))
-        self.roll_button.grid(row=0, column=0, sticky="nsew", padx=(0, gap), pady=(0, gap))
-        self.complete_button = RoundButton(btns, "Won!", self.complete_action, "success",
-                                           height=px(48))
-        self.complete_button.grid(row=0, column=1, sticky="nsew", padx=(gap, 0), pady=(0, gap))
-        self.lost_button = RoundButton(btns, "Lost!", self.lose_life, "lost", height=px(48))
-        self.lost_button.grid(row=1, column=0, sticky="nsew", padx=(0, gap), pady=(gap, 0))
-        self.reset_button = RoundButton(btns, "Reset", self.reset_progress, "danger", height=px(48))
-        self.reset_button.grid(row=1, column=1, sticky="nsew", padx=(gap, 0), pady=(gap, 0))
-
+        # As high as the list button on the right, so the two drop-downs are in one row.
+        self.mode_button = RoundButton(left, "", self.open_mode_menu, "neutral", height=px(42), size=13)
+        self.mode_button.pack(side="top", fill="x", pady=(0, px(10)))
+        for mode in self.modes.values():
+            mode.panel = tk.Frame(left, bg=BG)
+            mode.build(mode.panel)
         self.portrait = PortraitView(left, self)
-        self.layout_left()
+        self.portrait.pack(side="top", fill="both", expand=True)
+        self.show_mode_panel()
 
         # Right: all characters
         right = tk.Frame(main, bg=BG)
@@ -641,26 +634,6 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         # scrollbar). place() puts it on top of the window without moving anything.
         self.version_label = tk.Label(self, text=f"v{VERSION}", bg=BG, fg=DIM, font=font(9))
         self.version_label.place(relx=1.0, rely=1.0, anchor="se", x=-px(26), y=-px(6))
-
-    def layout_left(self):
-        """Left column, top to bottom: portrait, buttons, lives, completion progress. Lives and
-        progress are always shown; they are greyed out while switched off.
-
-        Called by build_ui. It runs only once (self._left_state guards it); later calls do
-        nothing. The widgets packed with side="bottom" are packed first so they always keep
-        their room; the portrait then gets whatever height is left (expand=True).
-        """
-        if self._left_state:
-            return
-        self._left_state = True
-        for w in (self.stats, self.lives_panel, self.btns_frame, self.portrait):
-            w.pack_forget()
-        # With side="bottom" the first one packed ends up lowest: stats at the very bottom,
-        # then the lives above it, then the buttons. Do not change this order.
-        self.stats.pack(side="bottom", fill="x", pady=(px(14), 0))
-        self.lives_panel.pack(side="bottom", fill="x", pady=(px(14), 0))
-        self.btns_frame.pack(side="bottom", fill="x", pady=(px(14), 0))
-        self.portrait.pack(side="top", fill="both", expand=True)
 
     def set_stage(self, n):
         """Records how far the start-up has come (0-4) and redraws the loading window once.

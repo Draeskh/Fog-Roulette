@@ -385,7 +385,7 @@ class Folders(unittest.TestCase):
         try:
             alpha = helpers.cid("01 Alpha.png")
             helpers.select(app, alpha)
-            app.mark_completed()
+            app.mode.mark_completed()
             lid = app.char_loc[alpha]
             app.toggle_location(lid)
             self.assertEqual(app.all_files, [])
@@ -403,13 +403,13 @@ class Folders(unittest.TestCase):
             alpha = helpers.cid("01 Alpha.png")
             lid = app.char_loc[alpha]
             own = next(l for l, d in app.lists.items() if d.get("folder") == lid)
-            app.lists[own]["current"] = alpha            # a pick on a list that is not open
+            app.mode.progress(own)["current"] = alpha            # a pick on a list that is not open
             calls = []
             app.refresh_lists_card = lambda: calls.append("lists")
             app.toggle_location(lid)
             self.assertEqual(calls, ["lists"], "the Lists card is redrawn too")
             app.toggle_location(lid)
-            self.assertEqual(app.lists[own]["current"], alpha, "the pick survives disabling")
+            self.assertEqual(app.mode.progress(own)["current"], alpha, "the pick survives disabling")
             app.toggle_location(lid)                     # disabled, then removed and added again
             app.ask.answer = True
             app.remove_location(pics)

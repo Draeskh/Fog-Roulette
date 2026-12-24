@@ -42,7 +42,7 @@ class Locations(unittest.TestCase):
         h.write_state(folders=[pics])
         self.app = h.start()
         h.select(self.app, h.cid("01 Alpha.png"))
-        self.app.mark_completed()
+        self.app.mode.mark_completed()
         h.image(os.path.join(pics, "03 Charlie.png"), h.GOLD)
         self.app.rescan_locations()
         self.app.wait_thumbs(60)
@@ -60,7 +60,7 @@ class Locations(unittest.TestCase):
         b = h.folder("Others", ["Zulu"])
         h.write_state(folders=[a, b])
         self.app = h.start()
-        self.app.completed |= {h.cid("01 Alpha.png"), h.cid("02 Bravo.png")}
+        self.app.completed.update({h.cid("01 Alpha.png"), h.cid("02 Bravo.png")})
         self.app.archived.add(h.cid("03 Charlie.png"))
         self.app.save_state()
         hold = a + "_away"
@@ -82,7 +82,7 @@ class Locations(unittest.TestCase):
         h.write_state(folders=[a])
         self.app = h.start()
         h.select(self.app, h.cid("01 Alpha.png"))
-        self.app.mark_completed()
+        self.app.mode.mark_completed()
         h.close(self.app)
         shutil.move(a, a + "_unplugged")          # like a drive that is not connected
         self.app = h.start()

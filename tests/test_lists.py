@@ -21,7 +21,7 @@ class Lists(unittest.TestCase):
         h.pump(app, 3)
         self.assertEqual(app.characters, [h.cid("01 Alpha.png"), h.cid("02 Bravo.png")])
         h.select(app, h.cid("01 Alpha.png"))
-        app.mark_completed()
+        app.mode.mark_completed()
         app.archive_character(h.cid("02 Bravo.png"))
         self.assertEqual(app.characters, [h.cid("01 Alpha.png")])
         app.switch_list(h.cp.MAIN_LIST)                  # other lists are not affected

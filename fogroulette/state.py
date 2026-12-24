@@ -26,7 +26,7 @@ MAIN PARTS (in the order they appear)
    clear_log, update_log_card.
 5. Backup & Restore: backup_dialog, backup_data, restore_dialog, apply_backup.
 The saved state also holds the font choice (font_family, font_bold; applied at start-up
-only) and the run history (history: finished runs, see end_run in game.py).
+only) and the run history (history: finished runs, see end_run in roulette.py).
 
 THE FILES ON DISK (paths come from config.py; APP_DIR is the folder FogRoulette in %APPDATA%)
 - state.json       the saved state. It is written "safely" by config.write_json_safely:
@@ -42,10 +42,10 @@ Other files in APP_DIR, written by other parts of the app:
 - characters\\     a subfolder per location with one file per character (characters.py)
 - lists\\          one file per list, "<list name> (<list id>).json": its members and
                    excluded characters (save_lists / read_list_files, this file)
-- saves\\          a subfolder per list with one file per run: completed characters, lives
-                   and matches (saves.py)
+- saves\\          a subfolder per gamemode and list with one file per run: completed
+                   characters, lives and matches (saves.py)
 - sound.json       the sound settings (sound_data / save_sound / read_sound_file, this file)
-- statistics\\     the Statistics, one file per list (history.py)
+- statistics\\     the Statistics, a subfolder per gamemode, one file per list (history.py)
 - resources\\      your .zip files, one location each (locations.py)
 - sounds\\         sound files that replace the app's own sounds (sound.py)
 - sound cache\\    WAV files made for playing; rebuilt whenever needed (sound.py)
@@ -69,8 +69,8 @@ from .config import (APP_DIR, BACKUP_MARKER, BACKUP_STATE, BACKUP_VERSION, BEFOR
                      BUILTIN_PREFIXES, CUSTOM_ICON, DISABLED_TEXT, LOG_FILE, MAIN_LIST, SORT_MODES,
                      SOUND_FILE, STATE_FILE, STATE_FORMAT,
                      LISTS_DIR, WINDOW_SIZES, id_file_path, id_files, id_of_file, log_error,
-                     log_info, move_old_data, move_renamed_folders, new_list_data,
-                     write_json_safely)
+                     log_info, move_into_gamemodes, move_old_data, move_renamed_folders, new_list_data,
+                     progress_of, write_json_safely)
 from .theme import GOLD, HEADLINE_MAX, MUTED
 from .graphics import ICON_PRESETS
 from . import theme
@@ -99,6 +99,7 @@ class StateMixin:
         if data is not None and data.get("format") != STATE_FORMAT:
             self.old_data_moved = move_old_data()
             data = None
+        move_into_gamemodes(self.modes["roulette"].name)    # saves and statistics before 0.1.6
         self.load_registry()                     # the characters (characters.py)
         where = self.read_location_files((data or {}).get("location_order"))   # locations.py
         if data is None and (where["locations"] or id_files(LISTS_DIR)):
@@ -119,12 +120,13 @@ class StateMixin:
         """Once, for a run from before version 0.1.4 (it has progress but no save file yet):
         begins its save data and fills in the matches the Statistics know since it began."""
         for lid, lst in self.lists.items():
-            if lst["run"] is None and lst["run_start"] and (lst["completed"] or lst["lost"]):
-                run = self.open_run(lid, lst["run_start"])
+            prog = progress_of(lst, "roulette")
+            if prog["run"] is None and prog["run_start"] and (prog["completed"] or prog["lost"]):
+                run = self.open_run(self.modes["roulette"], lid, prog["run_start"])
                 # The game was logged a moment before run_start was set: allow 2 seconds.
                 run["matches"] = [{k: g.get(k) for k in ("char", "name", "result", "t")}
-                                  for g in self.history_games(lid, ("won", "lost"))
-                                  if g["t"] >= lst["run_start"] - 2]
+                                  for g in self.history_games(lid, ("won", "lost"), "roulette")
+                                  if g["t"] >= prog["run_start"] - 2]
 
     def sound_data(self):
         """The sound settings as plain data for sound.json: the main switch and volume, the
@@ -242,8 +244,12 @@ class StateMixin:
             # Only accept a known icon preset, or "custom" while the user's own picture exists.
             if icon in {k for k, *_ in ICON_PRESETS} or (icon == "custom" and os.path.exists(CUSTOM_ICON)):
                 self.icon_choice = icon
-            self.lives_enabled = bool(data.get("lives_enabled", False))
-            self.completion_enabled = bool(data.get("completion_enabled", True))
+            # Every gamemode reads its own settings. Before version 0.1.6 there was only
+            # Roulette, and its settings were directly in the state.
+            saved = data.get("gamemodes") if isinstance(data.get("gamemodes"), dict) else {"roulette": data}
+            for key, mode in self.modes.items():
+                mode.load_settings(saved[key] if isinstance(saved.get(key), dict) else {})
+            self.mode = self.modes.get(data.get("gamemode"), self.modes["roulette"])
             if isinstance(data.get("headline"), str):
                 self.headline = data["headline"][:HEADLINE_MAX]
             # The font choice (Settings > Appearance > Font). Only at start-up (window=True) is
@@ -256,10 +262,6 @@ class StateMixin:
             self.font_bold = bool(data.get("font_bold", theme.DEFAULT_FONT_BOLD))
             if window:
                 theme.FONT_FAMILY, theme.FONT_BOLD = self.font_family, self.font_bold
-            try:
-                self.lives_max = max(1, min(99, int(data.get("lives_max", 3))))   # 1..99 lives
-            except (TypeError, ValueError):
-                pass
             self.history_enabled = bool(data.get("history_enabled", True))
             self.tags_doublets = bool(data.get("tags_doublets", True))      # characters.py
             self.undo_enabled = bool(data.get("undo_enabled", True))        # game.py
@@ -338,9 +340,8 @@ class StateMixin:
                 "active_list": self.active_list,
                 "icon": self.icon_choice,
                 "custom_frame": self.frame_pref,
-                "lives_enabled": self.lives_enabled,
-                "lives_max": self.lives_max,
-                "completion_enabled": self.completion_enabled,
+                "gamemode": self.mode.key,              # the open one, and the settings of all
+                "gamemodes": {k: m.settings_data() for k, m in self.modes.items()},
                 "headline": self.headline,
                 "font_family": self.font_family,
                 "font_bold": self.font_bold,
@@ -373,13 +374,14 @@ class StateMixin:
                 # files None = "automatic" list (All Characters or a location list)
                 "files": None if lst["files"] is None else sorted(lst["files"]),
                 "archived": sorted(lst["archived"]),             # = excluded
-                "current": lst["current"]}                       # the selected character
+                # the selected character in every gamemode
+                "current": {k: p["current"] for k, p in sorted(lst["progress"].items()) if p["current"]}}
 
     def full_list_entry(self, lid):
-        """One list with its progress and current run, for backups."""
-        lst = self.lists[lid]
-        return dict(self.list_entry(lid), completed=sorted(lst["completed"]), lost=lst["lost"],
-                    run_start=lst["run_start"], run=lst["run"])
+        """One list with its progress and current run in every gamemode, for backups."""
+        return dict(self.list_entry(lid), progress={
+            k: {"completed": sorted(p["completed"]), "lost": p["lost"], "run_start": p["run_start"],
+                "run": p["run"]} for k, p in sorted(self.lists[lid]["progress"].items())})
 
     def save_lists(self):
         """Writes every list into its own file in LISTS_DIR: "<list name> (<list id>).json".
@@ -521,23 +523,41 @@ class StateMixin:
                     self.list_order.append(lid)
                 else:
                     continue
-                # The progress is in the save file of the list's run. A backup and list files
-                # from before version 0.1.4 hold it themselves.
-                entry = {**entry, **runs.get(lid, {})}
-                target["run"] = self.checked_run(entry.get("run"))
-                target["completed"] = names(entry.get("completed"))
                 target["archived"] = names(entry.get("archived"))
-                try:
-                    target["lost"] = max(0, int(entry.get("lost") or 0))   # lives lost so far
-                except (TypeError, ValueError):
-                    target["lost"] = 0
-                cur = entry.get("current")
-                target["current"] = cur if isinstance(cur, str) else None
-                start = entry.get("run_start")
-                target["run_start"] = (float(start) if isinstance(start, (int, float))
-                                       and not isinstance(start, bool) else None)
+                for key in self.modes:
+                    self.load_progress(progress_of(target, key), entry, key, runs.get((key, lid)))
         if data.get("active_list") in self.lists:
             self.active_list = data["active_list"]
+
+    def load_progress(self, prog, entry, key, run):
+        """Fills prog (config.new_progress) with the saved progress of one list in the gamemode
+        with this key. Called by load_lists.
+
+        entry: the list's saved data. run: its current run from the save files, or None. A
+        backup holds the progress in the entry itself ("progress"); entries from before the
+        gamemodes hold that of Roulette directly.
+        """
+        if isinstance(entry.get("progress"), dict):
+            saved = entry["progress"].get(key)
+        else:
+            saved = entry if key == "roulette" else {}
+        saved = {**(saved if isinstance(saved, dict) else {}), **(run or {})}
+        done = saved.get("completed")
+        prog["run"] = self.checked_run(saved.get("run"))
+        prog["completed"] = {str(v) for v in done} if isinstance(done, list) else set()
+        try:
+            prog["lost"] = max(0, int(saved.get("lost") or 0))       # lives lost so far
+        except (TypeError, ValueError):
+            prog["lost"] = 0
+        cur = entry.get("current")
+        if isinstance(cur, dict):
+            cur = cur.get(key)
+        elif key != "roulette":
+            cur = None                           # (one id: before the gamemodes)
+        prog["current"] = cur if isinstance(cur, str) else None
+        start = saved.get("run_start")
+        prog["run_start"] = (float(start) if isinstance(start, (int, float))
+                             and not isinstance(start, bool) else None)
 
     def list_members(self, lid=None):
         """The characters that belong to a list (the main list has them all).
@@ -578,12 +598,9 @@ class StateMixin:
             self.shown = self.current
 
     def is_done(self, name):
-        """Shown as completed (always false while the completion progress is switched off).
-
-        Used by the grid, the portrait and Roll to decide how a character is drawn and whether
-        it can still be picked. The completed marks stay saved while the setting is off.
-        """
-        return self.completion_enabled and name in self.completed
+        """Shown as completed, and no longer rolled? The open gamemode decides (gamemodes.py).
+        Used by the grid, the portrait and Roll."""
+        return self.mode.is_done(name)
 
     def done_set(self):
         """Completed characters that are in play (archived ones don't count).
@@ -591,7 +608,7 @@ class StateMixin:
         Returns a set; used for the progress counter ("5 / 30") and to see whether a list
         is finished.
         """
-        return self.completed & set(self.characters)
+        return self.mode.done_set()
 
     # ---------- The problem log ----------
     def report_callback_exception(self, exc, val, tb):

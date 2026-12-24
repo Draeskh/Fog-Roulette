@@ -8,8 +8,8 @@ A "list" is a group of characters with its own progress. There are three kinds:
   automatically together with its location (see ensure_folder_lists in locations.py). Its
   members are simply the images of that location.
 - your own lists: you choose the name and tick the characters that belong to it.
-Each list keeps its own completed characters, excluded characters, current pick and lost
-lives. Only one list is "open" (self.active_list); the grid and Roll use that one.
+Each list keeps its own excluded characters and, for every gamemode (gamemodes.py), its own
+completed characters, current pick and lost lives. Only one list is "open" (self.active_list); the grid and Roll use that one.
 
 ListsMixin is a mixin: one piece of the main window class FogRoulette (app.py). Its methods
 run with `self` being the main window and use methods of the other pieces too.
@@ -21,14 +21,13 @@ self.lists maps a list id (like "l3fa9c2") to a dict:
                and location lists)
     folder     the id of the location a location's list belongs to (see location_id in
                locations.py), otherwise None
-    completed  set of completed characters
     archived   set of EXCLUDED characters ("archived" is the old name; same meaning)
-    current    the current pick, or None
-    lost       how many lives were lost on this list
-    run_start  when the current run began (for the run history in game.py), or None
-    run        the run shown now with its matches, saved in its own file (saves.py), or None
+               The same in every gamemode.
+    progress   {gamemode key: progress}: completed characters, the current pick, lives lost and
+               the run, separate for every gamemode (config.new_progress, saves.py)
 self.list_order holds the ids in the order they are shown. app.py has shortcuts
-self.completed, self.archived and self.current that always mean the open list's values.
+self.completed, self.archived and self.current that always mean the open list's values (the
+first and last in the open gamemode).
 
 MAIN PARTS (in the order they appear)
 1. Ids and names: new_list_id, unique_list_name, folder_list_id, drop_list.
@@ -109,11 +108,12 @@ class ListsMixin:
         """
         if lid == MAIN_LIST or lid not in self.lists:
             return
-        run = self.lists[lid]["run"]
-        if run is None or run["result"] is None:
-            self.remove_run_file(lid)          # an unfinished run goes with its list (saves.py)
-        else:
-            self.close_run(lid)                # a won or lost one becomes a past run
+        for mode in self.modes.values():
+            run = mode.progress(lid)["run"]
+            if run is None or run["result"] is None:
+                self.remove_run_file(mode, lid)    # an unfinished run goes with its list (saves.py)
+            else:
+                self.close_run(mode, lid)          # a won or lost one becomes a past run
         del self.lists[lid]
         self.list_order.remove(lid)
         if self.active_list == lid:
@@ -306,16 +306,24 @@ class ListsMixin:
 
     def remove_from_list(self, lid, name):
         """Takes a character out of one of your own lists. Its progress on that list
-        (completed, excluded, current pick) goes with it. Then saves and redraws."""
+        (completed, excluded, current pick, in every gamemode) goes with it. Then saves and
+        redraws."""
         lst = self.lists.get(lid)
         if lst is None or lst["files"] is None or name not in lst["files"] or self.rolling:
             return
         lst["files"].discard(name)
-        lst["completed"].discard(name)
-        lst["archived"].discard(name)
-        if lst["current"] == name:
-            lst["current"] = None
+        self.forget_progress(lst, name)
         self.after_membership_change(lid)
+
+    @staticmethod
+    def forget_progress(lst, name):
+        """Removes a character that left the list lst (its dict) from its excluded characters and
+        from its progress in every gamemode."""
+        lst["archived"].discard(name)
+        for prog in lst["progress"].values():
+            prog["completed"].discard(name)
+            if prog["current"] == name:
+                prog["current"] = None
 
     def toggle_list_member(self, lid, name):
         """Adds the character to the list, or takes it out if it is already in. Called from
@@ -494,10 +502,7 @@ class ListsMixin:
             """Writes the ticks into the list, closes the window, then saves and redraws."""
             new = staged | hidden                    # keep members whose image is missing now
             for n in lst["files"] - new:                 # removed: its progress goes with it
-                lst["completed"].discard(n)
-                lst["archived"].discard(n)
-                if lst["current"] == n:
-                    lst["current"] = None
+                self.forget_progress(lst, n)
             lst["files"] = new
             win.destroy()
             self.after_membership_change(lid)
@@ -614,6 +619,7 @@ class ListsMixin:
         if self.rolling or name not in self.characters:
             return
         lid, was_current = self.active_list, self.current == name
+        prog = self.mode.progress()          # where it is picked again by Undo
         self.sound.play("exclude")
         self.archived.add(name)
         self.rebuild_active()
@@ -623,21 +629,21 @@ class ListsMixin:
         self.update_settings_info()
         # The Undo bar (game.py) for a few seconds; Undo puts it back on the same list.
         self.offer_undo(f"Excluded {self.shown_name(name)}",
-                        lambda: self.unarchive(lid, name, was_current))
+                        lambda: self.unarchive(lid, name, prog if was_current else None))
 
-    def unarchive(self, lid, name, make_current=False):
+    def unarchive(self, lid, name, pick_in=None):
         """Undo of an Exclude: brings name back on list lid (which may no longer be the open
-        list). make_current: it was the current pick, so it becomes the pick again if the
-        list has none now. Saves and redraws."""
+        list). pick_in: the progress (config.new_progress) in which it was the current pick, or
+        None; it becomes the pick again if there is none now. Saves and redraws."""
         lst = self.lists.get(lid)
         if lst is None or name not in lst["archived"]:
             return                            # the list was deleted or it was restored already
         lst["archived"].discard(name)
-        if make_current and lst["current"] is None:
-            lst["current"] = name
+        if pick_in is not None and pick_in["current"] is None:
+            pick_in["current"] = name
         if lid == self.active_list:
             self.rebuild_active()
-            if make_current and self.current == name:
+            if pick_in is not None and self.current == name:
                 self.shown = name
         self.save_state()
         self.refresh_all()

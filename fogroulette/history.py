@@ -4,7 +4,7 @@ WHAT THIS FILE IS FOR
 Every click on Won! or Lost! writes one "game" into the history: which character, on which
 list, won or lost, and when. This happens whether Lives and Completion Progress are on or
 off. With "Rolling History" switched on (Settings > Statistics), every roll result is written
-too. Next to the games, the history keeps the finished "runs" (see end_run in game.py: a
+too. Next to the games, the history keeps the finished "runs" (see end_run in roulette.py: a
 run is won when every character is completed, lost when the last life is gone, or reset).
 The Statistics button next to Excluded opens the Statistics window, which shows all of it.
 (In the code it is still called "the history"; the user sees "Statistics" and, for
@@ -16,17 +16,20 @@ example self.ask from dialogs.py, self.make_tile from grid.py, self.shown_name f
 locations.py).
 
 WHERE IT IS SAVED
-In the subfolder "statistics" of the app folder (STATS_DIR in config.py), one file per list:
-statistics\<list name> (<list id>).json, e.g. "All Characters (main).json" (id_file_path in
-config.py). Not in state.json: the history can grow to thousands of entries, and state.json
+In the subfolder "statistics" of the app folder (STATS_DIR in config.py), one subfolder per
+gamemode with one file per list: statistics\<gamemode>\<list name> (<list id>).json, e.g.
+"statistics\Roulette\All Characters (main).json" (id_file_path in config.py). Not in state.json: the history can grow to thousands of entries, and state.json
 is written after every click, so it should stay small. One file per list also means a click only rewrites the history of the list
 being played, and resetting a list's history simply deletes its file. Each file is written
 the same safe way as state.json (write_json_safely) and holds
-{"version": 2, "lid": ..., "list": <its name>, "games": [...], "runs": [...]}, oldest first.
-In memory, self.games and self.runs hold the entries of all lists together.
+{"version": 2, "mode": <gamemode key>, "lid": ..., "list": <its name>, "games": [...],
+"runs": [...]}, oldest first.
+In memory, self.games and self.runs hold the entries of all gamemodes and lists together. The
+Statistics window only shows those of the open gamemode (self.mode, gamemodes.py).
 A backup file (state.py) carries the whole history along.
 
 ONE GAME ENTRY (a dict, made by log_game)
+    mode    key of the gamemode it was played in (gamemodes.py)
     lid     id of the list it was played on (each list has its own history)
     list    the list's name at that time (still readable after the list is deleted)
     char    the character's permanent id (characters.py), e.g. "c3fa9c21b"
@@ -34,13 +37,13 @@ ONE GAME ENTRY (a dict, made by log_game)
             a location tag is added when two locations have a character of that name)
     result  "won", "lost" or "rolled"
     t       when it happened, in seconds since 1970 (time.time())
-A run entry is described in end_run (game.py).
+A run entry is described in end_run (roulette.py).
 
 MAIN PARTS (in the order they appear)
 1. Storing: load_history, apply_history, save_history, log_game, unlog_game,
    delete_history_entry (right-click "Delete Entry"), offer_delete_history (asked when a
    list is removed), clear_list_history.
-2. Numbers: history_games (the entries a view shows), history_stats (won, lost, win rate,
+2. Numbers: history_games / history_runs (the entries a view shows), history_stats (won, lost, win rate,
    streaks), character_stats.
 3. The Statistics window: open_history, its parts (list filter, the three views Games /
    Characters / Runs), refresh_history_window, export_history (CSV file), reset_history.
@@ -80,14 +83,14 @@ class HistoryMixin:
 
     # ---------- 1. Storing ----------
     def load_history(self):
-        """Reads every list's history file at start-up (called by load_state in state.py).
+        """Reads every history file of every gamemode at start-up (called by load_state in state.py).
 
         A missing folder is normal (first start, or the history was never used). A damaged
         file is reported in the problem log and renamed (".damaged"), so it is never
         overwritten by an empty history.
         """
         games, runs = [], []
-        for path in id_files(STATS_DIR):
+        for mode, path in [(m, p) for m in self.modes.values() for p in id_files(self.stats_folder(m))]:
             try:
                 with open(path, "r", encoding="utf-8-sig") as f:
                     data = json.load(f)
@@ -100,8 +103,8 @@ class HistoryMixin:
                 except OSError:
                     pass
                 continue
-            games += data.get("games") or []
-            runs += data.get("runs") or []
+            for entries, key in ((games, "games"), (runs, "runs")):
+                entries += [dict(e, mode=mode.key) for e in data.get(key) or [] if isinstance(e, dict)]
         if games or runs:
             # Mixed from several files: sort back into time order (oldest first).
             self.apply_history({"games": sorted(games, key=lambda g: g.get("t", 0)),
@@ -110,30 +113,35 @@ class HistoryMixin:
     def apply_history(self, data):
         """Takes over a history dict ({"games": [...], "runs": [...]}) from the history files
         or a backup. Entries that do not look right are skipped (a file may be old or
-        edited), and each list keeps at most GAMES_MAX games and HISTORY_MAX runs."""
+        edited), entries without a gamemode are from before there were several (Roulette), and
+        each list keeps at most GAMES_MAX games and HISTORY_MAX runs."""
         if not isinstance(data, dict):
             return
         games = data.get("games")
         if isinstance(games, list):
             self.games = self.cap_per_list(
-                [dict(g) for g in games
-                 if isinstance(g, dict) and g.get("result") in ("won", "lost", "rolled")
+                [dict(g, mode=g.get("mode", "roulette")) for g in games
+                 if isinstance(g, dict) and g.get("mode", "roulette") in self.modes
+                 and g.get("result") in ("won", "lost", "rolled")
                  and isinstance(g.get("char"), str) and isinstance(g.get("t"), (int, float))],
                 GAMES_MAX)
         runs = data.get("runs")
         if isinstance(runs, list):
             self.runs = self.cap_per_list(
-                [dict(r) for r in runs
-                 if isinstance(r, dict) and r.get("result") in ("won", "lost", "reset")
+                [dict(r, mode=r.get("mode", "roulette")) for r in runs
+                 if isinstance(r, dict) and r.get("mode", "roulette") in self.modes
+                 and r.get("result") in ("won", "lost", "reset")
                  and isinstance(r.get("end"), (int, float))],
                 HISTORY_MAX)
 
     @staticmethod
     def cap_per_list(entries, limit):
-        """entries (oldest first) with only the newest `limit` entries of each list kept."""
+        """entries (oldest first) with only the newest `limit` entries of each list in each
+        gamemode kept."""
         count, keep = {}, []
         for e in reversed(entries):                     # newest first
-            n = count[e.get("lid")] = count.get(e.get("lid"), 0) + 1
+            key = (e.get("mode"), e.get("lid"))
+            n = count[key] = count.get(key, 0) + 1
             if n <= limit:
                 keep.append(e)
         keep.reverse()
@@ -153,53 +161,54 @@ class HistoryMixin:
                 return str(e.get("list", ""))
         return ""
 
-    def save_history(self, lid=None):
-        """Writes the history file of list lid, or of every list when lid is None (after a
-        restore or the first start of this version). A list without any entries has no
-        file (an old one is deleted), and after a rename the file with the old name is
+    @staticmethod
+    def stats_folder(mode):
+        """The folder with the history files of a gamemode: statistics\\<its name>."""
+        return os.path.join(STATS_DIR, mode.name)
+
+    def save_history(self, lid=None, mode=None):
+        """Writes the history files: of list lid (None = every list) in the gamemode with the key
+        mode (None = all of them), e.g. after a restore or a rename. A list without any entries
+        has no file (an old one is deleted), and after a rename the file with the old name is
         removed. Failures only go to the problem log: the game itself must never stop
         because of the history."""
-        lids = {lid} if lid is not None else ({e.get("lid") for e in self.games + self.runs}
-                                              | self.history_file_lids())
-        try:
-            os.makedirs(STATS_DIR, exist_ok=True)
-        except OSError as err:
-            log_error("The statistics folder could not be created", err)
-            return
-        for one in lids:
-            games = [g for g in self.games if g.get("lid") == one]
-            runs = [r for r in self.runs if r.get("lid") == one]
-            try:
-                keep = None
-                if games or runs:
-                    name = self.history_name(one)
-                    keep = id_file_path(STATS_DIR, one, name)
-                    write_json_safely(keep, {"version": 2, "lid": one, "list": name,
-                                             "games": games, "runs": runs})
-                # Older files of this list (another name, or none left at all) go away.
-                for path in id_files(STATS_DIR, one):
-                    if keep is None or os.path.normcase(path) != os.path.normcase(keep):
-                        os.remove(path)
-            except (OSError, ValueError) as err:
-                log_error(f"Saving the history of \u201c{one}\u201d failed", err)
-
-    @staticmethod
-    def history_file_lids():
-        """The list ids that have a history file now (read from the file names)."""
-        return {id_of_file(p) for p in id_files(STATS_DIR)} - {None}
+        for m in self.modes.values():
+            if mode not in (None, m.key):
+                continue
+            folder = self.stats_folder(m)
+            lids = {lid} if lid is not None else (
+                {e.get("lid") for e in self.games + self.runs if e["mode"] == m.key}
+                | {id_of_file(p) for p in id_files(folder)} - {None})
+            for one in lids:
+                games = self.history_games(one, mode=m.key)
+                runs = self.history_runs(one, m.key)
+                try:
+                    keep = None
+                    if games or runs:
+                        os.makedirs(folder, exist_ok=True)
+                        name = self.history_name(one)
+                        keep = id_file_path(folder, one, name)
+                        write_json_safely(keep, {"version": 2, "mode": m.key, "lid": one, "list": name,
+                                                 "games": games, "runs": runs})
+                    # Older files of this list (another name, or none left at all) go away.
+                    for path in id_files(folder, one):
+                        if keep is None or os.path.normcase(path) != os.path.normcase(keep):
+                            os.remove(path)
+                except (OSError, ValueError) as err:
+                    log_error(f"Saving the history of \u201c{one}\u201d failed", err)
 
     def log_game(self, result, name):
         """Writes one game ("won", "lost") or roll ("rolled") of character name on the open
-        list into the history and saves it. Does nothing while the history is switched off.
+        list in the open gamemode into the history and saves it. Does nothing while the history is switched off.
         Returns the new entry (or None), so the caller can take exactly this one back."""
         if not self.history_enabled or name is None:
             return None
-        entry = {"lid": self.active_list, "list": self.cur_list["name"], "char": name,
+        entry = {"mode": self.mode.key, "lid": self.active_list, "list": self.cur_list["name"], "char": name,
                  "name": self.label_name(name), "result": result, "t": time.time()}
         self.games.append(entry)
-        if sum(1 for g in self.games if g.get("lid") == entry["lid"]) > GAMES_MAX:
+        if len(self.history_games(entry["lid"])) > GAMES_MAX:
             self.games = self.cap_per_list(self.games, GAMES_MAX)   # drop this list's oldest
-        self.save_history(entry["lid"])               # only this list's file is written
+        self.save_history(entry["lid"], entry["mode"])   # only this list's file is written
         self.refresh_history_window()
         return entry
 
@@ -211,7 +220,7 @@ class HistoryMixin:
         for i in range(len(self.games) - 1, -1, -1):  # newest first: usually the last one
             if self.games[i] is entry:
                 del self.games[i]
-                self.save_history(entry.get("lid"))
+                self.save_history(entry.get("lid"), entry["mode"])
                 self.refresh_history_window()
                 return
 
@@ -224,7 +233,7 @@ class HistoryMixin:
             for i in range(len(pool) - 1, -1, -1):
                 if pool[i] is entry:
                     del pool[i]
-                    self.save_history(entry.get("lid"))
+                    self.save_history(entry.get("lid"), entry["mode"])
                     self.refresh_history_window()
                     return
 
@@ -232,7 +241,8 @@ class HistoryMixin:
         """After a list was removed: if it has a history, asks whether to delete that too.
 
         Called by delete_list (lists.py) and remove_location (locations.py) once the list is
-        gone. The save files of its past runs (saves.py) go or stay with it. Kept, the history stays visible in the Statistics window as "<name> (deleted)".
+        gone. All gamemodes count. The save files of its past runs (saves.py) go or stay with it.
+        Kept, the history stays visible in the Statistics window as "<name> (deleted)".
         """
         if lid is None or lid in self.lists:
             return
@@ -250,18 +260,30 @@ class HistoryMixin:
             self.clear_list_history(lid)
             self.delete_saves(lid)
 
-    def clear_list_history(self, lid):
-        """Deletes the games and runs of one list (the other lists keep theirs) and saves."""
-        self.games = [g for g in self.games if g.get("lid") != lid]
-        self.runs = [r for r in self.runs if r.get("lid") != lid]
-        self.save_history(lid)                       # no entries left: its file is deleted
+    def clear_list_history(self, lid, mode=None):
+        """Deletes the games and runs of one list (the other lists keep theirs) in the gamemode
+        with the key mode (None = all of them), and saves."""
+        def stays(e):
+            """True for the entries that are not deleted."""
+            return e.get("lid") != lid or mode not in (None, e["mode"])
+        self.games = [g for g in self.games if stays(g)]
+        self.runs = [r for r in self.runs if stays(r)]
+        self.save_history(lid, mode)                 # no entries left: its file is deleted
 
     # ---------- 2. Numbers ----------
-    def history_games(self, lid=None, results=("won", "lost", "rolled")):
+    def history_games(self, lid=None, results=("won", "lost", "rolled"), mode=None):
         """The games of list lid (None = all lists) with one of the given results, oldest
-        first."""
-        return [g for g in self.games
-                if (lid is None or g.get("lid") == lid) and g["result"] in results]
+        first. mode: a gamemode's key (None = the open one)."""
+        mode = mode or self.mode.key
+        return [g for g in self.games if g["mode"] == mode
+                and (lid is None or g.get("lid") == lid) and g["result"] in results]
+
+    def history_runs(self, lid=None, mode=None):
+        """The finished runs of list lid (None = all lists), oldest first. mode: a gamemode's key
+        (None = the open one)."""
+        mode = mode or self.mode.key
+        return [r for r in self.runs
+                if r["mode"] == mode and (lid is None or r.get("lid") == lid)]
 
     @staticmethod
     def history_stats(games):
@@ -310,7 +332,8 @@ class HistoryMixin:
 
     # ---------- 3. The Statistics window ----------
     def open_history(self):
-        """Opens the Statistics window (the Statistics button next to Excluded).
+        """Opens the Statistics window (the Statistics button next to Excluded). It shows the
+        open gamemode; its name is next to the title.
 
         Layout from top to bottom: title, a note while the history is switched off, the list
         filter and the view buttons, the numbers (games, won, lost, win rate, streaks), a
@@ -336,7 +359,11 @@ class HistoryMixin:
         body = tk.Frame(win, bg=BG)
         body.pack(fill="both", expand=True, padx=px(26), pady=px(22))
         tk.Frame(body, bg=BG, width=px(600), height=1).pack()   # only sets the width
-        tk.Label(body, text="Statistics", bg=BG, fg=TEXT, font=font(20, True)).pack(anchor="w")
+        title = tk.Frame(body, bg=BG)
+        title.pack(fill="x")
+        tk.Label(title, text="Statistics", bg=BG, fg=TEXT, font=font(20, True)).pack(side="left")
+        tk.Label(title, text=self.mode.name, bg=BG, fg=MUTED, font=font(13, True)).pack(
+            side="left", padx=(px(12), 0), pady=(px(6), 0))
         # Shown only while the history is switched off (refresh_history_window).
         self.history_off_note = tk.Label(body, text="", bg=BG, fg=GOLD, font=font(11),
                                          justify="left", wraplength=px(600))
@@ -431,7 +458,7 @@ class HistoryMixin:
             menu.add_command(label=self.lists[lid]["name"],
                              command=lambda l=lid: self.set_history_filter(l))
         gone = []
-        for e in self.games + self.runs:
+        for e in self.history_games() + self.history_runs():
             if e.get("lid") not in self.lists and e.get("lid") not in gone:
                 gone.append(e.get("lid"))
         if gone:
@@ -483,8 +510,8 @@ class HistoryMixin:
         except tk.TclError:
             return
         lid = self.history_filter
-        if lid is not None and lid not in self.lists and not any(
-                e.get("lid") == lid for e in self.games + self.runs):
+        if lid is not None and lid not in self.lists and not (
+                self.history_games(lid) or self.history_runs(lid)):
             lid = self.history_filter = None            # the list is gone with its history
         name = "All Lists" if lid is None else self.history_list_name(lid)
         self.history_filter_button.set_text(fit_text(name, self.f_list, px(250) - px(64)) + "  \u25be")
@@ -513,7 +540,7 @@ class HistoryMixin:
         else:
             self.fill_history_games(lid)
         self.history_canvas.yview_moveto(0)
-        has_any = any(e.get("lid") == lid for e in self.games + self.runs) if lid else False
+        has_any = lid is not None and (self.history_games(lid) or self.history_runs(lid))
         self.history_reset_button.set_enabled(bool(has_any))
         self.history_export_button.set_enabled(bool(self.history_games(lid)))
 
@@ -600,7 +627,7 @@ class HistoryMixin:
 
     def fill_history_runs(self, lid):
         """The Runs view: finished runs (won, lost, reset), newest first."""
-        runs = [r for r in self.runs if lid is None or r.get("lid") == lid]
+        runs = self.history_runs(lid)
         if not runs:
             self.history_empty("No finished runs yet.\n\nA run ends when every character is "
                                "completed,\nthe last life is lost, or the progress is reset.")
@@ -649,36 +676,37 @@ class HistoryMixin:
         if not path:
             return
         try:
-            self.write_history_csv(path, games)
+            self.write_history_csv(path, games, self.mode.name)
         except OSError as err:
             log_error("Exporting the history failed", err)
             self.ask("Export Failed", f"The file could not be written:\n{err}")
 
     @staticmethod
-    def write_history_csv(path, games):
-        """Writes games to a CSV file: Date; Time; List; Character; Result."""
+    def write_history_csv(path, games, mode_name):
+        """Writes games to a CSV file: Date; Time; Gamemode; List; Character; Result."""
         with open(path, "w", encoding="utf-8-sig", newline="") as f:
             w = csv.writer(f, delimiter=";")
-            w.writerow(["Date", "Time", "List", "Character", "Result"])
+            w.writerow(["Date", "Time", "Gamemode", "List", "Character", "Result"])
             for g in games:
                 t = time.localtime(g["t"])
                 w.writerow([time.strftime("%Y-%m-%d", t), time.strftime("%H:%M", t),
-                            g.get("list", ""), g.get("name") or g["char"],
+                            mode_name, g.get("list", ""), g.get("name") or g["char"],
                             RESULT_TAGS[g["result"]][0]])
 
     def reset_history(self):
-        """Reset Statistics: deletes the history of the list chosen in the filter, after asking.
+        """Reset Statistics: deletes the open gamemode's history of the list chosen in the
+        filter, after asking.
         Only one list at a time (the button is greyed out for "All Lists")."""
         lid = self.history_filter
         if lid is None:
             return
         name = self.history_list_name(lid)
         if not self.ask("Reset Statistics",
-                        f"Delete all games and runs recorded on \u201c{name}\u201d?\n"
-                        "The history of your other lists and your progress stay as they are.",
+                        f"Delete all games and runs recorded on \u201c{name}\u201d in {self.mode.name}?\n"
+                        "Your progress and everything else recorded stay as they are.",
                         ok="Delete", cancel="Cancel", danger=True):
             return
-        self.clear_list_history(lid)
+        self.clear_list_history(lid, self.mode.key)
         self.refresh_history_window()
 
     # ---------- 4. The settings (Settings > Statistics) ----------

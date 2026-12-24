@@ -583,16 +583,19 @@ class CharactersMixin:
 
     def replace_char_everywhere(self, old, new):
         """Puts character id `new` wherever `old` is used (None = remove old everywhere):
-        the members, completed and excluded sets and the current pick of every list, the
+        the members, excluded set, completed sets and current picks of every list, the
         chosen style, and (when new is given) the history and the save files."""
         for lst in self.lists.values():
-            for key in ("completed", "archived") + (("files",) if lst["files"] is not None else ()):
-                if old in lst[key]:
-                    lst[key].discard(old)
+            progress = list(lst["progress"].values())        # one per gamemode
+            for ids in [lst["archived"]] + [p["completed"] for p in progress] + \
+                    ([lst["files"]] if lst["files"] is not None else []):
+                if old in ids:
+                    ids.discard(old)
                     if new is not None:
-                        lst[key].add(new)
-            if lst["current"] == old:
-                lst["current"] = new
+                        ids.add(new)
+            for prog in progress:
+                if prog["current"] == old:
+                    prog["current"] = new
         if old in self.styles:
             style = self.styles.pop(old)
             if new is not None:

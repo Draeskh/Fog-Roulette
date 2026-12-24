@@ -1,0 +1,547 @@
+r"""Fog Roulette - The gamemode "Roulette": the basic idea of the app.
+
+WHAT THIS FILE IS FOR
+Roll a character, play it, press Won! or Lost!. With Completion Progress on, a win completes
+the character: it is ticked off and no longer rolled, until every character is completed.
+With Lives on, every loss costs a life, and the run is over when none is left.
+
+This file holds one class, Roulette. It is a Gamemode (gamemodes.py explains what that is and
+which methods the app calls). There is one object of it, app.modes["roulette"]. `self` is the
+gamemode here, and `self.app` is the main window: self.app.ask() is a message box
+(dialogs.py), self.app.save_state() saves (state.py), and so on.
+
+MAIN PARTS (in the order they appear)
+1. Settings (Lives, Completion Progress) and the panel: the four buttons, the lives counter
+   and the completion bar under the portrait.
+2. The questions the app asks every gamemode: is_done, can_roll, shortcuts, the keys, the
+   card menu.
+3. Won!: complete_action(), mark_completed() (logs the win and, with Completion Progress
+   on, completes the character), undo_completed() / undo_win(), and the Congratulations
+   pop-up (show_all_done) when every character is completed. (The method names come from
+   the time the button was called Completed.)
+4. Lives: lose_life() (the Lost! button), the Game Lost pop-up (show_game_lost) and undo_lost.
+5. The run for the Statistics: note_run_start, end_run (a run was won, lost or reset) and
+   forget_run (the step that ended it was undone).
+6. The menu of the lives counter, and switching lives / completion tracking on and off (also
+   from the little heart and trophy buttons on the portrait, toggle_shortcut).
+7. Resetting: reset_progress() asks first, reset_run() does it.
+8. toggle_completed(): double-click or right-click menu on a card in the grid.
+
+IMPORTANT IDEAS
+- Pop-ups appear a moment after the click (after()). By then the user may have undone the
+  step, or switched to another list or gamemode, so they check again (is_open in gamemodes.py).
+- Progress is kept per list. self.progress(lid) is the one of a certain list; an Undo uses the
+  list the step was made on, even when another one is open now.
+- Almost every change ends with self.app.save_state() and with refresh_all() / update_buttons()
+  (grid.py) to update what is on screen.
+"""
+import time
+import tkinter as tk
+from .config import HISTORY_MAX
+from .gamemodes import Gamemode
+from .theme import BG, GOLD, GREEN, GREEN_DARK, px
+from .widgets import LivesPanel, RoundButton, StatsPanel
+
+
+class Roulette(Gamemode):
+    """The gamemode Roulette: a win completes a character, a loss costs a life."""
+    key, name = "roulette", "Roulette"
+
+    def __init__(self, app):
+        """Sets the default settings; load_settings replaces them with the saved ones."""
+        super().__init__(app)
+        self.lives_enabled = False          # setting: count lives
+        self.lives_max = 3                  # setting: how many lives a list starts with
+        self.completion_enabled = True      # setting: progress bar; Won! also completes
+        self.lost_dialog_open = False       # the Game Lost pop-up is open right now
+
+    # ---------- 1. Settings and the panel ----------
+    def load_settings(self, data):
+        """Takes over the saved settings (state.json: "gamemodes" > "roulette")."""
+        self.lives_enabled = bool(data.get("lives_enabled", False))
+        self.completion_enabled = bool(data.get("completion_enabled", True))
+        try:
+            self.lives_max = max(1, min(99, int(data.get("lives_max", 3))))   # 1..99 lives
+        except (TypeError, ValueError):
+            pass
+
+    def settings_data(self):
+        """The settings as plain data for state.json."""
+        return {"lives_enabled": self.lives_enabled, "lives_max": self.lives_max,
+                "completion_enabled": self.completion_enabled}
+
+    def build(self, parent):
+        """Makes the panel, top to bottom: the 2x2 buttons, the lives counter and the completion
+        bar. Lives and completion are always shown; they are greyed out while switched off."""
+        btns = tk.Frame(parent, bg=BG)
+        btns.pack(fill="x", pady=(px(14), 0))
+        # Two equal columns and rows: uniform= makes the grid give them exactly the same size.
+        for i in range(2):
+            btns.columnconfigure(i, weight=1, uniform="col")
+            btns.rowconfigure(i, weight=1, uniform="row")
+        # Half the space between two buttons; each button gets it on its inner side.
+        gap = px(5)
+        self.roll_button = RoundButton(btns, "Roll", self.app.start_roll, "primary", height=px(48))
+        self.roll_button.grid(row=0, column=0, sticky="nsew", padx=(0, gap), pady=(0, gap))
+        self.complete_button = RoundButton(btns, "Won!", self.complete_action, "success",
+                                           height=px(48))
+        self.complete_button.grid(row=0, column=1, sticky="nsew", padx=(gap, 0), pady=(0, gap))
+        self.lost_button = RoundButton(btns, "Lost!", self.lose_life, "lost", height=px(48))
+        self.lost_button.grid(row=1, column=0, sticky="nsew", padx=(0, gap), pady=(gap, 0))
+        self.reset_button = RoundButton(btns, "Reset", self.reset_progress, "danger", height=px(48))
+        self.reset_button.grid(row=1, column=1, sticky="nsew", padx=(gap, 0), pady=(gap, 0))
+        self.lives_panel = LivesPanel(parent, self)
+        self.lives_panel.pack(fill="x", pady=(px(14), 0))
+        self.stats = StatsPanel(parent)
+        self.stats.pack(fill="x", pady=(px(14), 0))
+
+    def update_buttons(self, busy):
+        """Sets the text and the state of the four buttons and refreshes the lives counter.
+
+        busy: a roll is running, then every button is grey, so nothing can change under the
+        animation.
+        """
+        self.roll_button.set_text("Rolling..." if busy else ("Reroll" if self.current else "Roll"))
+        self.roll_button.set_enabled(self.can_roll() and not busy)
+        done = self.current is not None and self.is_done(self.current)
+        # Won! logs a win (and completes the character while Completion Progress is on); on a
+        # completed character the same button takes the win back, with a different colour.
+        # Both Won! and Lost! need a selected character; Lost! also needs a life left while
+        # Lives are on. They work with Lives and Completion Progress switched off.
+        picked = not busy and self.current is not None
+        self.complete_button.set_text("Undo Won" if done else "Won!")
+        self.complete_button.set_kind("neutral" if done else "success")
+        self.complete_button.set_enabled(picked)
+        self.lost_button.set_enabled(picked and (not self.lives_enabled or self.lives_left() > 0))
+        self.reset_button.set_enabled(not busy and self.can_reset())
+        self.refresh_lives()
+
+    def update_progress(self):
+        """Feeds the completion bar (StatsPanel in widgets.py): on/off and "done / total"."""
+        self.stats.set_enabled(self.completion_enabled)
+        self.stats.set_progress(len(self.done_set()), len(self.app.characters))
+
+    # ---------- 2. What the app asks ----------
+    def is_done(self, name):
+        """Shown as completed (always false while the completion progress is switched off).
+
+        Used by the grid, the portrait and Roll to decide how a character is drawn and whether
+        it can still be picked. The completed marks stay saved while the setting is off.
+        """
+        return self.completion_enabled and name in self.completed
+
+    def run_lives(self):
+        """How many lives a run starts with; None while Lives are off."""
+        return self.lives_max if self.lives_enabled else None
+
+    def shortcuts(self):
+        """The trophy (completion) on the right and the heart (lives) to its left."""
+        return [("completion", self.completion_enabled), ("lives", self.lives_enabled)]
+
+    def on_space(self):
+        """Space: Roll / Reroll."""
+        self.app.start_roll()
+
+    def on_enter(self):
+        """Enter: Won! (never takes a win back)."""
+        self.mark_completed()
+
+    def on_double_click(self, name):
+        """A double-click on a card: Won! or "Undo Won" for it."""
+        self.toggle_completed(name)
+
+    def add_card_entries(self, menu, name):
+        """The card menu starts with Won! or "Undo Won"."""
+        menu.add_command(label="Undo Won" if self.is_done(name) else "Won!",
+                         command=lambda: self.toggle_completed(name))
+
+    # ---------- 3. Won! ----------
+    def complete_action(self):
+        """The Won! button under the portrait.
+
+        With Completion Progress on and the selected character already completed, the
+        button reads "Undo Won" and takes the win back (undo_completed). Otherwise it is
+        Won! (mark_completed).
+        """
+        if (self.completion_enabled and self.current is not None
+                and self.current in self.completed):
+            self.undo_completed()
+        else:
+            self.mark_completed()
+
+    def undo_completed(self):
+        """The "Undo Won" button: takes back the selected character's win.
+
+        Called by complete_action (and by a double-click on a completed card). Marks the
+        character as not completed and removes its newest win on this list from the history.
+        """
+        if (self.app.rolling or not self.completion_enabled or self.current is None
+                or self.current not in self.completed):
+            return
+        lid, name = self.app.active_list, self.current
+        self.undo_win(lid, name, self.newest_game(lid, name, "won"))
+
+    def undo_win(self, lid, name, entry):
+        """Takes back a win of character name on list lid: the history entry (entry, made by
+        log_game; may be None), the completed mark and a run that the win had finished.
+        Used by "Undo Won" and by the Undo bar after Won!. Saves and redraws."""
+        self.app.hide_undo()
+        self.app.unlog_game(entry)
+        self.app.remove_match(self, lid, char=name)
+        prog = self.progress(lid)
+        if prog is not None and name in prog["completed"]:
+            prog["completed"].discard(name)
+            self.forget_run(lid, "won")     # a "won" run just recorded is taken back
+        self.app.save_state()
+        self.app.refresh_all()
+
+    def newest_game(self, lid, name, result):
+        """The newest history entry of character name with this result on list lid, or None."""
+        for g in reversed(self.app.games):
+            if g["mode"] == self.key and g.get("lid") == lid and g["char"] == name and g["result"] == result:
+                return g
+        return None
+
+    def mark_completed(self):
+        """Won!: the selected character won a game.
+
+        Called by the Won! button (through complete_action), the Enter key and a double-click
+        on a card. It always writes a win into the history (when the history is on). With
+        Completion Progress on it also marks the character as completed, and when this was
+        the last open character the run is won and the Congratulations pop-up appears a
+        little later. Saves, redraws, plays the "complete" sound with green confetti and
+        offers Undo.
+        """
+        name = self.current
+        if self.app.rolling or name is None:
+            return
+        if self.completion_enabled and name in self.completed:
+            return                           # already won (the button says "Undo Won")
+        lid = self.app.active_list
+        entry = self.app.log_game("won", name)
+        self.app.add_match(self, "won", name)          # into the run's save file (saves.py)
+        won_all = False
+        if self.completion_enabled:
+            self.completed.add(name)
+            self.note_run_start()
+            won_all = bool(self.app.characters) and len(self.done_set()) == len(self.app.characters)
+            if won_all:
+                self.end_run("won")          # (saved by the save_state below)
+        self.app.save_state()
+        self.app.refresh_all()
+        self.app.sound.play("won")
+        self.app.portrait.burst([GREEN, GREEN_DARK, "#a7f3d0", GOLD, "#ffffff"])
+        self.app.offer_undo(f"Won with {self.app.shown_name(name)}",
+                        lambda: self.undo_win(lid, name, entry))
+        if won_all:
+            # Remember which list this was: by the time the pop-up is due, the user may
+            # have switched to another list. The 900 ms let the confetti play first.
+            self.app.after(900, lambda: self.show_all_done(lid))
+
+    def show_all_done(self, lid):
+        """Only if it is still true (it may have been undone in the meantime).
+
+        Shows the Congratulations pop-up. lid is the id of the list that was completed;
+        the pop-up is skipped if another list is active now, or if completion tracking was
+        switched off, or if a character is no longer completed. Called by mark_completed
+        through after().
+        """
+        if (self.is_open(lid) and self.app.characters and self.completion_enabled
+                and len(self.done_set()) == len(self.app.characters)):
+            self.app.sound.play("all_done")              # the small fanfare (sound.py)
+            self.app.ask("Congratulations", "You completed every character!")
+
+    # ---------- 4. Lives ----------
+    @property
+    def lost(self):
+        """How many lives have been lost on the active list (each list counts its own).
+
+        A property: read it like a variable (self.lost), without brackets.
+        """
+        return self.progress()["lost"]
+
+    def lives_left(self):
+        """How many lives are left on the active list (never below 0)."""
+        # max(0, ...) matters: lives_max can be lowered in Settings below what was lost.
+        return max(0, self.lives_max - self.lost)
+
+    def refresh_lives(self):
+        """Updates the lives counter under the buttons. Called by update_buttons."""
+        self.lives_panel.set_lives(self.lives_left(), self.lives_max, self.lives_enabled)
+
+    def lose_life(self):
+        """Lost!: the selected character lost a game.
+
+        Always writes a loss into the history (when the history is on). With Lives on it
+        also takes one life from the open list; when the last life is gone the run is lost
+        and the Game lost pop-up appears a moment later (show_game_lost). Needs a selected
+        character, and with Lives on at least one life left. Saves, updates the buttons,
+        plays a sound and offers Undo.
+        """
+        name = self.current
+        if self.app.rolling or name is None:
+            return
+        if self.lives_enabled and self.lives_left() <= 0:
+            return
+        lid = self.app.active_list
+        entry = self.app.log_game("lost", name)
+        match = self.app.add_match(self, "lost", name)  # into the run's save file (saves.py)
+        took_life = self.lives_enabled
+        if took_life:
+            self.progress()["lost"] += 1
+            self.note_run_start()
+            if self.lives_left() == 0:
+                self.end_run("lost")
+        self.app.save_state()
+        self.app.update_buttons()
+        self.app.sound.play("lost")
+        self.app.offer_undo(f"Lost with {self.app.shown_name(name)}",
+                        lambda: self.undo_lost(lid, entry, took_life, match))
+        if took_life and self.lives_left() == 0:
+            # Remember the list (it may change before the pop-up). The 350 ms let the sound
+            # and the counter update be seen before the pop-up covers the window.
+            self.app.after(350, lambda: self.show_game_lost(lid))
+
+    def show_game_lost(self, lid):
+        """Pop-up when the last life is gone: reset the run or just dismiss it.
+
+        lid: the id of the list whose lives ran out. Called by lose_life through after().
+        It checks again first: nothing is shown if lives were switched off, another list
+        is active, a life was restored meanwhile, or this pop-up is already open.
+        """
+        if (not self.lives_enabled or not self.is_open(lid) or self.lives_left() > 0
+                or self.lost_dialog_open):
+            return
+        if self.app.rolling:                         # a roll was started right away: show it after
+            self.app.after(400, lambda: self.show_game_lost(lid))
+            return
+        # lost_dialog_open (set to False in __init__) stops a second copy of this pop-up.
+        # try/finally makes sure the flag is cleared again even if the dialog fails.
+        self.lost_dialog_open = True
+        self.app.sound.play("game_lost")                 # the dark sting (sound.py)
+        try:
+            reset = self.app.ask("Game Lost",
+                             f"You have no lives left on \u201c{self.app.cur_list['name']}\u201d.\n"
+                             "The run is over. Reset it to start again, or dismiss this message.",
+                             ok="Reset", cancel="Dismiss", danger=True)
+        finally:
+            self.lost_dialog_open = False
+        # The dialog may have stayed open for a long time: only reset if the same list is
+        # still active, so a different list is never reset by mistake.
+        if reset and self.is_open(lid):
+            self.reset_run()
+
+    def undo_lost(self, lid, entry=None, took_life=True, match=None):
+        """Undo of Lost!: removes the loss from the history (entry, made by log_game) and from
+        the run's save file (match, made by add_match) and, if
+        the loss took a life (took_life), gives it back on list lid - the list it was lost
+        on, even if another list is open now. Saves and updates the buttons."""
+        self.app.unlog_game(entry)
+        if match is not None:
+            self.app.remove_match(self, lid, match)
+        prog = self.progress(lid)
+        if took_life and prog is not None and prog["lost"] > 0:
+            prog["lost"] -= 1
+            self.forget_run(lid, "lost")     # a "lost" run in the history is taken back
+        self.app.save_state()
+        self.app.update_buttons()
+
+    # ---------- 5. The run (shown in the Statistics window, history.py) ----------
+    def note_run_start(self):
+        """Remembers when the open list's run began: at the first Won! or Lost! after a
+        reset (or ever). Does nothing while a run is already going on."""
+        if self.progress()["run_start"] is None:
+            self.progress()["run_start"] = time.time()
+
+    def end_run(self, result):
+        """Writes the open list's run into the history: result is "won" (all completed),
+        "lost" (no lives left) or "reset" (given up). The list's run is over afterwards, so
+        the next Won! or Lost! starts a new one. The caller saves. Nothing is written while
+        the history is switched off.
+
+        Each entry holds: mode (this gamemode's key), lid and list (the list's id and name), result, done and total
+        (completed / characters in play), lost and lives (lives lost / lives at the start,
+        lives None when lives were off), start and end (seconds since 1970).
+        """
+        prog, lid = self.progress(), self.app.active_list
+        now = time.time()
+        # The start must be read before it is cleared, or every run would last 0 minutes.
+        start = prog["run_start"] or now
+        prog["run_start"] = None
+        if prog["run"] and result != "reset":         # also in its save file (Reset: close_run)
+            prog["run"]["result"], prog["run"]["end"] = result, now
+        if not self.app.history_enabled:
+            return
+        self.app.runs.append({
+            "mode": self.key, "lid": lid, "list": self.app.cur_list["name"], "result": result,
+            "done": len(self.done_set()), "total": len(self.app.characters),
+            "lost": prog["lost"], "lives": self.run_lives(),
+            "start": start, "end": now})
+        if len(self.app.history_runs(lid, self.key)) > HISTORY_MAX:
+            self.app.runs = self.app.cap_per_list(self.app.runs, HISTORY_MAX)   # this list's oldest go
+        self.app.save_history(lid, self.key)
+        self.app.refresh_history_window()
+
+    def forget_run(self, lid, result):
+        """Takes back the newest history entry if it is a `result` of list lid - used when the
+        step that ended the run is undone (Undo completed, Undo/Restore a life). The run
+        then goes on: its start time comes back, and its save file is open again."""
+        prog = self.progress(lid)
+        run = prog["run"] if prog else None
+        if run and run["result"] == result:
+            run["result"] = run["end"] = None
+        # The newest run in memory may belong to another gamemode or list: look for the newest
+        # one of this list.
+        mine = self.app.history_runs(lid, self.key)
+        if mine and mine[-1]["result"] == result:
+            entry = mine[-1]
+            self.app.runs = [r for r in self.app.runs if r is not entry]
+            if prog:
+                prog["run_start"] = entry.get("start")
+            self.app.save_history(lid, self.key)
+            self.app.refresh_history_window()
+
+    # ---------- 6. The lives menu and the switches ----------
+    def restore_life(self):
+        """Gives back one life (menu of the lives counter: "Restore a Life")."""
+        if self.lost > 0:
+            self.progress()["lost"] -= 1
+            self.forget_run(self.app.active_list, "lost")
+            self.app.save_state()
+            self.app.update_buttons()
+
+    def reset_lives(self):
+        """Gives back all lives of the active list (menu of the lives counter)."""
+        self.progress()["lost"] = 0
+        run = self.progress()["run"]
+        if run and run["result"] == "lost":          # it goes on
+            run["result"] = run["end"] = None
+        self.app.save_state()
+        self.app.update_buttons()
+
+    def open_lives_menu(self, x, y):
+        """Click on the lives counter: take back a mistaken Lost! or start over.
+
+        x, y: screen position for the menu (just below the counter). Called by the
+        LivesPanel in widgets.py.
+        """
+        if self.app.rolling or not self.lives_enabled:
+            return
+        menu = self.app.make_menu()
+        menu.add_command(label="Restore a Life", command=self.restore_life,
+                         state="normal" if self.lost > 0 else "disabled")
+        menu.add_command(label=f"Reset Lives ({self.lives_max})", command=self.reset_lives,
+                         state="normal" if self.lost > 0 else "disabled")
+        self.app.popup_menu(menu, x, y)
+
+    def set_lives_enabled(self, on):
+        """Switches the lives feature on or off (Settings switch or the heart on the portrait).
+
+        Saves, updates the buttons, the Settings card and the portrait (whose heart button
+        shows the on/off state).
+        """
+        self.lives_enabled = bool(on)
+        self.app.save_state()
+        self.app.update_buttons()
+        self.app.update_lives_card()
+        self.app.portrait.redraw()
+
+    def set_completion_enabled(self, on):
+        """Switches completion tracking on or off (Settings switch or the trophy button).
+
+        The completed characters are kept while it is off; they are only hidden and not
+        counted (is_done is False then). Saves and redraws everything plus the Settings card.
+        """
+        self.completion_enabled = bool(on)
+        self.app.save_state()
+        self.app.refresh_all()
+        self.app.update_completion_card()
+
+    def toggle_shortcut(self, kind):
+        """The little heart / trophy buttons on the portrait.
+
+        kind: "lives" for the heart; anything else means the trophy (completion). Called by
+        the portrait widget (widgets.py) when one of the two is clicked. Plays an on/off sound.
+        """
+        if self.app.rolling:
+            return
+        if kind == "lives":
+            self.set_lives_enabled(not self.lives_enabled)
+            self.app.sound.play("lives_on" if self.lives_enabled else "lives_off")
+        else:
+            self.set_completion_enabled(not self.completion_enabled)
+            self.app.sound.play("trophy_on" if self.completion_enabled else "trophy_off")
+
+    def change_lives_max(self, delta):
+        """Changes the number of lives by delta (+1 or -1): the + and - buttons in Settings.
+
+        The number stays between 1 and 99. It is one setting for all lists.
+        """
+        value = max(1, min(99, self.lives_max + delta))
+        if value != self.lives_max:
+            self.lives_max = value
+            self.app.save_state()
+            self.app.update_buttons()
+            self.app.update_lives_card()
+
+    # ---------- 7. Resetting ----------
+    def can_reset(self):
+        """True if Reset has something to do: completed characters or lost lives.
+
+        Used by update_buttons to enable or grey out the Reset button.
+        """
+        return ((self.completion_enabled and bool(self.done_set()))
+                or (self.lives_enabled and self.lost > 0))
+
+    def reset_run(self):
+        """Progress of the current list back to zero (completed characters and lives).
+
+        Completed characters are only cleared while completion tracking is on, so switching
+        it off keeps the progress safe. Called after the user confirmed (reset_progress or
+        the Game lost pop-up). Saves, redraws and plays the reset sound. A pending Undo is
+        dropped, because it would no longer make sense after a reset.
+        """
+        self.app.hide_undo()
+        if self.progress()["run_start"] is not None:
+            self.end_run("reset")            # a run given up before it was won or lost
+        self.app.close_run(self, self.app.active_list)     # its save file becomes a past run (saves.py)
+        self.progress()["run_start"] = None
+        self.progress()["lost"] = 0
+        if self.completion_enabled:
+            self.completed.clear()
+        self.app.save_state()
+        self.app.refresh_all()
+        self.app.sound.play("reset")
+
+    def reset_progress(self):
+        """The Reset button: asks for confirmation, then calls reset_run.
+
+        The question names exactly what will be reset (it depends on which features are on).
+        """
+        if self.app.rolling or not self.can_reset():
+            return
+        parts = []
+        if self.completion_enabled:
+            parts.append("mark all characters of this list as not completed")
+        if self.lives_enabled:
+            parts.append("restore its lives")
+        # danger=True: red OK button, and Enter does not confirm (see ask in dialogs.py).
+        if self.app.ask("Reset Progress",
+                    f"Set the progress of \u201c{self.app.cur_list['name']}\u201d back to zero?\n"
+                    "This will " + " and ".join(parts) + ".",
+                    ok="Reset", cancel="Cancel", danger=True):
+            self.reset_run()
+
+    # ---------- 8. The grid ----------
+    def toggle_completed(self, name):
+        """Selects the character name and presses Won! (or "Undo Won") for it.
+
+        Called by a double-click on a grid card and by "Won!" / "Undo Won" in the card's
+        right-click menu. It uses the same method as the button (complete_action),
+        so both ways behave exactly alike: the history entry, the sound, the confetti and the
+        Congratulations pop-up after the last character.
+        """
+        if self.app.rolling or name not in self.app.characters:
+            return
+        self.app.current = self.app.shown = name
+        self.complete_action()

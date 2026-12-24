@@ -171,14 +171,15 @@ class LocationsMixin:
         # folder can be empty for a moment (syncing, files being copied, a drive not connected)
         # and the progress must still be there when the images are back. Everything that is
         # shown or counted only looks at the images that were actually found.
-        # Only the current pick of each list is cleared, because it must be a visible character.
+        # Only the current picks of each list are cleared, because it must be a visible character.
         # The pick of a list stays while its character's location is only disabled (it comes
         # back when enabled); rebuild_active clears it for the open list anyway.
         known = set(self.all_files)
         for lst in self.lists.values():
-            if lst["current"] not in known and \
-                    self.char_loc.get(lst["current"]) not in self.disabled_locs:
-                lst["current"] = None
+            for prog in lst["progress"].values():
+                if prog["current"] not in known and \
+                        self.char_loc.get(prog["current"]) not in self.disabled_locs:
+                    prog["current"] = None
         self.small_tiles = {}
         self.rebuild_active()
         self.shown = self.current

@@ -32,6 +32,10 @@ WHAT THE APP DOES
   in it is the first alternate, "01 The Trapper_.png" the second, ... and a ! gives an
   alternate its own name ("01 The Trapper!The Krampus.png"). Switch with the little arrows
   button on a character.
+- Gamemodes: the drop-down above the main portrait. A gamemode is a set of rules: the buttons
+  and bars under the portrait, its own settings, progress, selected character and Statistics.
+  Lists and excluded characters are the same in every gamemode. So far there is one,
+  Roulette; the next points describe it.
 - Roll / Reroll flips through the characters that are not completed yet and slows down
   until one is selected. After the game, press Won! or Lost! for the selected character.
 - Completion Progress (optional): Won! also ticks the character off (the button then reads
@@ -39,8 +43,9 @@ WHAT THE APP DOES
   buttons; Lost! also takes one life, and a pop-up appears when the last one is gone. Both
   can be toggled with the little heart and trophy buttons on the main portrait; Won! and
   Lost! work either way.
-- Statistics: every Won! and Lost! is recorded with its character, per list (optionally every
-  roll too). The Statistics button next to Excluded opens it: games, per-character stats,
+- Statistics: every Won! and Lost! is recorded with its character, per gamemode and list
+  (optionally every roll too). The Statistics button next to Excluded opens it for the open
+  gamemode: games, per-character stats,
   win rate, streaks, finished runs, a list filter, CSV export and Reset Statistics (one list).
   Right-click an entry there to delete just that one.
 - Click a character to select it, double-click for Won!, right-click for more
@@ -66,29 +71,31 @@ WHAT THE APP DOES
 - The version number is at the bottom right; Settings > About shows it, who made the app and
   the license (EUPL).
   It goes up with every change (fogroulette\version.py).
-- Lists: switch the list above the grid; each list has its own progress, lives and excluded
-  characters.
-- Keyboard: Space = Roll / Reroll, Enter = Won!, Ctrl+Z = Undo (while the Undo bar is
+- Lists: switch the list above the grid; each list has its own excluded characters, and its own
+  progress and lives in every gamemode.
+- Keyboard: Space = Roll / Reroll, Enter = Won! (the gamemode decides), Ctrl+Z = Undo (while the Undo bar is
   shown), Ctrl+F = search, Esc in the search box = clear it.
 
 Your data:  %APPDATA%\FogRoulette\state.json    settings, the order of lists and locations
                                                 (written safely, with state.json.bak as an
                                                 automatic safety copy)
             %APPDATA%\FogRoulette\sound.json    the sound settings
-            %APPDATA%\FogRoulette\saves\       a subfolder per list with one file per run: its
-                                                matches, completed characters and lives
+            %APPDATA%\FogRoulette\saves\       <gamemode>\<list>\ with one file per run: its
+                                                matches, completed characters and lives, named
+                                                "<list>_<gamemode> <date> (<run id>).json"
             %APPDATA%\FogRoulette\locations\   one file per resource location (path, disabled,
                                                 same-name answers), "<name> (<location id>).json"
             %APPDATA%\FogRoulette\lists\       one file per list: members and excluded characters,
                                                 named "<list name> (<list id>).json"
             %APPDATA%\FogRoulette\characters\  a subfolder per location with one file per
                                                 character: "01 The Trapper (<character id>).json"
-            %APPDATA%\FogRoulette\statistics\  the Statistics, one file per list,
-                                                named "<list name> (<list id>).json"
+            %APPDATA%\FogRoulette\statistics\  the Statistics, <gamemode>\ with one file
+                                                per list, named "<list name> (<list id>).json"
             %APPDATA%\FogRoulette\resources\   your .zip files (each one a location)
             %APPDATA%\FogRoulette\sounds\      <name>.wav replaces one of the app's own sounds
                                                 (chosen with File... in Settings, or dropped in)
             %APPDATA%\FogRoulette\logs\        errors.log, the Problem Log (Settings > Data)
+            %APPDATA%\FogRoulette\old data\    copies of files an update had to change
             %APPDATA%\FogRoulette\sound cache\  WAV files made for playing (rebuilt any time)
             %LOCALAPPDATA%\FogRoulette\cache    picture previews (safe to delete any time)
 Program:    build_exe.bat makes the folder dist\FogRoulette (FogRoulette.exe + _internal)
@@ -118,17 +125,22 @@ main window, and a method from one file can call any method from another one.
     lists.py      lists, adding/removing characters, the Excluded window
     grid.py       the character grid: pictures (made in the background), drawing, the mouse,
                   the search box
-    game.py       rolling, Won! / Lost!, lives, resetting, the pop-ups during a game, the
-                  Undo bar and the finished runs
+    game.py       the roll animation and the Undo bar (the same for every gamemode)
+    gamemodes.py  what a gamemode is (the base class), how to add one, and the drop-down that
+                  switches between them
     characters.py permanent ids for characters: matching images to them (renumbered files
                   keep their progress), the files in the characters folder, the location
                   tag and the question about two images with the same name
-    saves.py      the save files: every run of every list with its matches
-    history.py    the history: every Won! / Lost! (and roll) per list (one file each in the
-                  history folder), and the Statistics window (button next to Excluded)
+    saves.py      the save files: every run of every list and gamemode with its matches
+    history.py    the history: every Won! / Lost! (and roll) per gamemode and list (one file
+                  each in the statistics folder), and the Statistics window (button next to Excluded)
     dialogs.py    message boxes, text input, menus, centring windows
     settings.py   the Settings window with its seven tabs (Characters, Gameplay, Sound,
                   Statistics, Appearance, Data, About)
+
+  The gamemodes (a class each; the main window is self.app there)
+    roulette.py   Roulette: Won! / Lost!, completing characters, lives, resetting, its buttons
+                  and bars, its pop-ups and finished runs
 
   Helpers without a window of their own
     version.py    the version number, the only place where it is written
@@ -169,6 +181,10 @@ WHAT HAPPENS ON A ROLL  (game.py)
   start_roll picks the winner at random FIRST, then builds a list of 24-32 characters to flip
   through that ends on it. roll_tick shows them one by one with growing pauses (the slowing
   animation); finish_roll shows the result, plays the landing sound and saves.
+
+WHAT HAPPENS ON WON! OR LOST!  (roulette.py)
+  mark_completed / lose_life write the game into the Statistics (history.py) and into the run's
+  save file (saves.py), complete the character or take a life, save, and offer Undo.
 
 WHEN IS SAVED?  After every change (a click on Won!, a new list, a setting ...) through
   save_state in state.py, and once more when the app is closed. The history has its own

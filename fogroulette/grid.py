@@ -413,7 +413,7 @@ class GridMixin:
         menu = self.make_menu()
         for mode, label in SORT_MODES:
             # Without the completion progress nothing counts as completed.
-            off = mode == "open" and not self.completion_enabled
+            off = mode == "open" and not dict(self.mode.shortcuts()).get("completion", True)
             # The spaces line up the labels of entries without a check mark.
             menu.add_command(label=("\u2713   " if mode == self.sort_by else "       ") + label,
                              state="disabled" if off else "normal",
@@ -571,9 +571,8 @@ class GridMixin:
         return "break"
 
     def update_progress(self):
-        """Feeds the completion panel (StatsPanel in widgets.py): on/off and "done / total"."""
-        self.stats.set_enabled(self.completion_enabled)
-        self.stats.set_progress(len(self.done_set()), len(self.characters))
+        """Brings the bars of the open gamemode up to date (Roulette: the completion bar)."""
+        self.mode.update_progress()
 
     def show_character(self, name):
         """Shows `name` in the big portrait (None shows the empty "Ready?" card).
@@ -600,24 +599,13 @@ class GridMixin:
 
         Called after anything that can change them (roll start/end, completed, a life lost,
         list switched, settings changed...). While a roll is running almost everything is
-        disabled, so the state cannot change under the animation. Also refreshes the lives
-        panel, the name on the list button and the count on the Excluded button.
+        disabled, so the state cannot change under the animation. The buttons and bars under
+        the portrait are updated by the open gamemode. Also refreshes the names on the gamemode
+        and list buttons and the count on the Excluded button.
         """
         busy = self.rolling
-        self.roll_button.set_text("Rolling..." if busy else ("Reroll" if self.current else "Roll"))
-        self.roll_button.set_enabled(bool(self.characters) and not busy)
-        done = self.current is not None and self.is_done(self.current)
-        # Won! logs a win (and completes the character while Completion Progress is on); on a
-        # completed character the same button takes the win back, with a different colour.
-        # Both Won! and Lost! need a selected character; Lost! also needs a life left while
-        # Lives are on. They work with Lives and Completion Progress switched off.
-        picked = not busy and self.current is not None
-        self.complete_button.set_text("Undo Won" if done else "Won!")
-        self.complete_button.set_kind("neutral" if done else "success")
-        self.complete_button.set_enabled(picked)
-        self.lost_button.set_enabled(picked and (not self.lives_enabled or self.lives_left() > 0))
-        self.reset_button.set_enabled(not busy and self.can_reset())
-        self.refresh_lives()
+        self.mode.update_buttons(busy)
+        self.update_mode_button()
         self.settings_button.set_enabled(not busy)
         self.fit_list_name()
         self.list_button.set_enabled(not busy)
@@ -1143,7 +1131,7 @@ class GridMixin:
         idx = self.cell_at(event.x, event.y)
         if idx is None or self.alt_button_hit(idx, event):
             return
-        self.toggle_completed(self.grid_names[idx])
+        self.mode.on_double_click(self.grid_names[idx])
 
     def on_grid_right_click(self, event):
         """Right click on a card: a menu with completed, exclude, style and list options.
@@ -1159,9 +1147,7 @@ class GridMixin:
             return
         name = self.grid_names[idx]
         menu = self.make_menu()                  # a styled tk.Menu (dialogs.py)
-        menu.add_command(
-            label="Undo Won" if self.is_done(name) else "Won!",
-            command=lambda: self.toggle_completed(name))
+        self.mode.add_card_entries(menu, name)   # e.g. Won!
         menu.add_command(label="Exclude Character (This List)",
                          command=lambda: self.archive_character(name))
         if self.alternates.get(name):

@@ -160,7 +160,7 @@ class EveryWindow(unittest.TestCase):
         app = self.app
         for name in app.characters[:30]:                  # enough rows to scroll
             h.select(app, name)
-            app.mark_completed()
+            app.mode.mark_completed()
         app.open_history()
         h.pump(app, 8)
         canvas = app.history_canvas

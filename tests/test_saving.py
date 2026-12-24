@@ -18,7 +18,7 @@ class Saving(unittest.TestCase):
 
     def complete_first(self):
         h.select(self.app, self.app.all_files[0])
-        self.app.mark_completed()
+        self.app.mode.mark_completed()
 
     def test_saved_safely_with_a_safety_copy(self):
         self.complete_first()
@@ -92,7 +92,7 @@ class Saving(unittest.TestCase):
         app = self.app
         self.complete_first()
         app.archive_character(app.all_files[2])
-        app.change_lives_max(4)
+        app.mode.change_lives_max(4)
         app.set_headline("Backup Title")
         path = os.path.join(h.TMP, "backup.json")
         cp.write_json_safely(path, app.backup_data())
@@ -168,7 +168,7 @@ class RenamedFolders(unittest.TestCase):
         app = h.start()
         try:
             self.assertFalse(os.path.exists(old_stats), "the old folder is gone")
-            self.assertTrue(os.path.isfile(os.path.join(cp.STATS_DIR, "All Characters (main).json")))
+            self.assertTrue(os.path.isfile(os.path.join(cp.STATS_DIR, "Roulette", "All Characters (main).json")))
             self.assertEqual(len(app.games), 1, "the Statistics were read from the new place")
             self.assertFalse(os.path.exists(os.path.join(cp.APP_DIR, "errors.log")))
             self.assertIn("an old problem", h.read_text(cp.LOG_FILE))

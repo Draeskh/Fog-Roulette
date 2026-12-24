@@ -63,7 +63,7 @@ class Ids(unittest.TestCase):
         bravo = h.cid("02 Bravo.png")
         mine = app.create_list("Mine", [bravo])
         h.select(app, bravo)
-        app.mark_completed()
+        app.mode.mark_completed()
         app.set_style(bravo, "")
         os.rename(os.path.join(pics, "02 Bravo.png"), os.path.join(pics, "09 Bravo.png"))
         app.scan_folder()
@@ -211,8 +211,8 @@ class Ids(unittest.TestCase):
         os.makedirs(h.cp.APP_DIR, exist_ok=True)
         with open(h.cp.STATE_FILE, "w", encoding="utf-8") as f:          # no "format": old
             json.dump({"folders": [pics], "lists": []}, f)
-        os.makedirs(h.cp.STATS_DIR, exist_ok=True)
-        h.write_json(os.path.join(h.cp.STATS_DIR, "All Characters (main).json"), {"games": []})
+        os.makedirs(os.path.join(h.cp.STATS_DIR, "Roulette"), exist_ok=True)
+        h.write_json(os.path.join(h.cp.STATS_DIR, "Roulette", "All Characters (main).json"), {"games": []})
         self.app = app = h.start()
         self.assertEqual(app.folders, [], "a fresh start")
         self.assertFalse(os.path.exists(h.cp.STATS_DIR))
@@ -317,7 +317,7 @@ class Step2(unittest.TestCase):
     def test_link_renamed_image_to_its_character(self):
         app = self.app
         h.select(app, self.bravo)
-        app.mark_completed()
+        app.mode.mark_completed()
         # Renamed so that nothing matches: becomes a new character, Bravo has no image.
         os.rename(os.path.join(self.pics, "02 Bravo.png"), os.path.join(self.pics, "02 Brave One.png"))
         app.scan_folder()

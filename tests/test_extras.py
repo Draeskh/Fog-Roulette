@@ -45,27 +45,27 @@ class Undo(unittest.TestCase):
     def test_undo_lost_with_ctrl_z_and_on_the_right_list(self):
         app = self.app
         h.select(app, h.cid("02 Bravo.png"))
-        app.lose_life()
-        self.assertEqual(app.lives_left(), 1)
+        app.mode.lose_life()
+        self.assertEqual(app.mode.lives_left(), 1)
         lid = app.active_list
         app.switch_list(app.create_list("Other", [h.cid("01 Alpha.png")]))
         app.focus_force()
         h.pump(app, 3)
         app.event_generate("<Control-z>")
         h.pump(app, 3)
-        self.assertEqual(app.lists[lid]["lost"], 0, "the life came back on its own list")
+        self.assertEqual(app.mode.progress(lid)["lost"], 0, "the life came back on its own list")
         app.undo_last()                                    # nothing left to undo
-        self.assertEqual(app.lists[lid]["lost"], 0)
+        self.assertEqual(app.mode.progress(lid)["lost"], 0)
 
     def test_undo_can_be_switched_off_and_its_time_set(self):
         app = self.app
         app.set_undo_enabled(False)
         h.select(app, h.cid("02 Bravo.png"))
-        app.lose_life()
+        app.mode.lose_life()
         h.pump(app, 2)
         self.assertFalse(app.undo_bar.winfo_ismapped(), "no bar while Undo is off")
         app.undo_last()
-        self.assertEqual(app.lost, 1, "and Ctrl+Z does nothing")
+        self.assertEqual(app.mode.lost, 1, "and Ctrl+Z does nothing")
         app.set_undo_enabled(True)
         app.on_undo_seconds(100)
         self.assertEqual(app.undo_seconds, 20)
@@ -79,12 +79,12 @@ class Undo(unittest.TestCase):
         app = self.app
         app.undo_seconds = 0.3
         h.select(app, h.cid("02 Bravo.png"))
-        app.lose_life()
+        app.mode.lose_life()
         h.pump(app, 2)
         self.assertTrue(app.undo_bar.winfo_ismapped())
         self.assertTrue(h.wait_until(app, lambda: not app.undo_bar.winfo_ismapped(), 3))
         app.undo_last()
-        self.assertEqual(app.lost, 1, "too late to undo")
+        self.assertEqual(app.mode.lost, 1, "too late to undo")
 
 
 class Window(unittest.TestCase):
@@ -192,7 +192,7 @@ class Sorting(unittest.TestCase):
             app.draw_grid()
             self.assertEqual(shown(), ["Bravo", "Zoe", "Charlie", "Alpha"], "by the number's value")
             h.select(app, h.cid("001 Bravo.png"))
-            app.mark_completed()
+            app.mode.mark_completed()
             app.char_entry(h.cid("2 Charlie.png"))["created"] += 100
             for mode, order in (("name", ["Alpha", "Bravo", "Charlie", "Zoe"]),
                                 ("location", ["Bravo", "Charlie", "Alpha", "Zoe"]),
@@ -280,7 +280,7 @@ class Runs(unittest.TestCase):
 
     def complete(self, name):
         h.select(self.app, name)
-        self.app.mark_completed()
+        self.app.mode.mark_completed()
 
     def test_won_lost_and_reset_runs(self):
         app = self.app
@@ -288,43 +288,43 @@ class Runs(unittest.TestCase):
         self.complete(h.cid("02 Bravo.png"))
         self.assertEqual([e["result"] for e in app.runs], ["won"])
         self.assertEqual((app.runs[0]["done"], app.runs[0]["total"]), (2, 2))
-        app.reset_run()
+        app.mode.reset_run()
         self.assertEqual(len(app.runs), 1, "resetting a finished run adds nothing")
         h.select(app, h.cid("01 Alpha.png"))
-        app.lose_life()                                   # the only life
+        app.mode.lose_life()                                   # the only life
         self.assertEqual(app.runs[-1]["result"], "lost")
         self.assertEqual((app.runs[-1]["lost"], app.runs[-1]["lives"]), (1, 1))
-        app.reset_run()
+        app.mode.reset_run()
         self.complete(h.cid("01 Alpha.png"))
-        app.reset_run()                                   # given up halfway
+        app.mode.reset_run()                                   # given up halfway
         self.assertEqual([e["result"] for e in app.runs], ["won", "lost", "reset"])
-        saved = h.read_json(os.path.join(h.cp.STATS_DIR, "All Characters (main).json"))
+        saved = h.read_json(os.path.join(h.cp.STATS_DIR, "Roulette", "All Characters (main).json"))
         self.assertEqual(len(saved["runs"]), 3, "the runs are saved in the list's own file")
         self.assertNotIn("history", h.read_state(), "not in state.json any more")
 
     def test_undo_takes_the_entry_back(self):
         app = self.app
         h.select(app, h.cid("01 Alpha.png"))
-        app.lose_life()
+        app.mode.lose_life()
         self.assertEqual(app.runs[-1]["result"], "lost")
         app.undo_last()
         self.assertEqual(app.runs, [], "the loss was undone, so the run goes on")
         self.assertEqual(app.games, [], "and the game is gone too")
-        self.assertIsNotNone(app.cur_list["run_start"])
+        self.assertIsNotNone(app.mode.progress()["run_start"])
         self.complete(h.cid("01 Alpha.png"))
         self.complete(h.cid("02 Bravo.png"))
-        app.complete_action()                             # Undo Won
+        app.mode.complete_action()                             # Undo Won
         self.assertEqual(app.runs, [])
         self.assertEqual([g["char"] for g in app.games], [h.cid("01 Alpha.png")])
 
     def test_a_run_keeps_its_start_time(self):
         import time
         app = self.app
-        app.cur_list["run_start"] = time.time() - 3600    # began an hour ago
-        app.end_run("reset")
+        app.mode.progress()["run_start"] = time.time() - 3600    # began an hour ago
+        app.mode.end_run("reset")
         run = app.runs[-1]
         self.assertAlmostEqual(run["end"] - run["start"], 3600, delta=5)
-        self.assertIsNone(app.cur_list["run_start"])
+        self.assertIsNone(app.mode.progress()["run_start"])
 
 
 
@@ -342,11 +342,11 @@ class GameHistory(unittest.TestCase):
 
     def play(self, name, won=True):
         h.select(self.app, name)
-        (self.app.mark_completed if won else self.app.lose_life)()
+        (self.app.mode.mark_completed if won else self.app.mode.lose_life)()
 
     def test_won_and_lost_are_recorded_without_lives_and_completion(self):
         app = self.app
-        self.assertFalse(app.complete_button.enabled, "needs a pick")
+        self.assertFalse(app.mode.complete_button.enabled, "needs a pick")
         self.play(h.cid("01 Alpha.png"))
         self.play(h.cid("01 Alpha.png"))                          # the same character again
         self.play(h.cid("02 Bravo.png"), won=False)
@@ -354,8 +354,8 @@ class GameHistory(unittest.TestCase):
                          [(h.cid("01 Alpha.png"), "won"), (h.cid("01 Alpha.png"), "won"), (h.cid("02 Bravo.png"), "lost")])
         self.assertEqual(app.games[0]["name"], "Alpha")
         self.assertEqual(app.done_set(), set())
-        self.assertEqual(app.lost, 0, "no lives taken while Lives are off")
-        self.assertEqual(len(h.read_json(os.path.join(h.cp.STATS_DIR, "All Characters (main).json"))["games"]), 3)
+        self.assertEqual(app.mode.lost, 0, "no lives taken while Lives are off")
+        self.assertEqual(len(h.read_json(os.path.join(h.cp.STATS_DIR, "Roulette", "All Characters (main).json"))["games"]), 3)
         app.undo_last()                                    # the Undo bar after Lost!
         self.assertEqual(len(app.games), 2)
 
@@ -420,17 +420,17 @@ class GameHistory(unittest.TestCase):
         mine = app.create_list("Mine", [h.cid("02 Bravo.png")])
         app.switch_list(mine)
         self.play(h.cid("02 Bravo.png"), won=False)
-        files = sorted(os.listdir(h.cp.STATS_DIR))
+        files = sorted(os.listdir(os.path.join(h.cp.STATS_DIR, "Roulette")))
         self.assertEqual(files, sorted(["All Characters (main).json", f"Mine ({mine}).json"]))
-        data = h.read_json(os.path.join(h.cp.STATS_DIR, f"Mine ({mine}).json"))
+        data = h.read_json(os.path.join(h.cp.STATS_DIR, "Roulette", f"Mine ({mine}).json"))
         self.assertEqual((data["list"], len(data["games"])), ("Mine", 1))
         app.prompt_text = lambda *a, **k: "Best: of?"          # rename (with forbidden characters)
         app.rename_list_dialog(mine)
-        self.assertEqual(sorted(os.listdir(h.cp.STATS_DIR)),
+        self.assertEqual(sorted(os.listdir(os.path.join(h.cp.STATS_DIR, "Roulette"))),
                          sorted(["All Characters (main).json", f"Best of ({mine}).json"]),
                          "the file is renamed along, the old one is gone")
         app.clear_list_history(mine)
-        self.assertEqual(os.listdir(h.cp.STATS_DIR), ["All Characters (main).json"],
+        self.assertEqual(os.listdir(os.path.join(h.cp.STATS_DIR, "Roulette")), ["All Characters (main).json"],
                          "its file is deleted")
         h.close(self.app)
         self.app = h.start()
@@ -478,11 +478,11 @@ class GameHistory(unittest.TestCase):
         self.play(h.cid("01 Alpha.png"))
         self.play(h.cid("02 Bravo.png"), won=False)
         path = os.path.join(h.TMP, "history.csv")
-        app.write_history_csv(path, app.games)
+        app.write_history_csv(path, app.games, "Roulette")
         with open(path, encoding="utf-8-sig") as f:
             lines = f.read().splitlines()
-        self.assertEqual(lines[0], "Date;Time;List;Character;Result")
-        self.assertTrue(lines[1].endswith(";All Characters;Alpha;Won"), lines[1])
+        self.assertEqual(lines[0], "Date;Time;Gamemode;List;Character;Result")
+        self.assertTrue(lines[1].endswith(";Roulette;All Characters;Alpha;Won"), lines[1])
         self.assertTrue(lines[2].endswith(";Bravo;Lost"), lines[2])
 
     def test_history_survives_a_restart_and_goes_into_backups(self):
@@ -509,7 +509,7 @@ class Locations(unittest.TestCase):
         lid = self.app.folder_list_id(a)
         self.app.switch_list(lid)                        # progress on the location's own list
         h.select(self.app, h.cid("01 Alpha.png"))
-        self.app.mark_completed()
+        self.app.mode.mark_completed()
         h.close(self.app)
         moved = a + " moved"
         shutil.move(a, moved)
@@ -523,7 +523,7 @@ class Locations(unittest.TestCase):
         self.assertEqual(len(buttons), 1, "a missing folder offers Relocate")
         self.assertTrue(app.relocate_location(a, moved))
         self.assertEqual(app.folder_list_id(moved), lid, "the same list")
-        self.assertIn(h.cid("01 Alpha.png"), app.lists[lid]["completed"])
+        self.assertIn(h.cid("01 Alpha.png"), app.mode.progress(lid)["completed"])
         self.assertEqual(len(app.all_files), 2)
         self.assertEqual(h.read_state()["folders"], [os.path.normpath(moved)])
         self.assertFalse(app.relocate_location(moved, moved), "can't be added twice")

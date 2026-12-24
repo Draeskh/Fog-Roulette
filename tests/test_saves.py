@@ -25,13 +25,13 @@ class Runs(unittest.TestCase):
         """Selects a character and presses Won! or Lost!."""
         h.select(self.app, char)
         if won:
-            self.app.mark_completed()
+            self.app.mode.mark_completed()
         else:
-            self.app.lose_life()
+            self.app.mode.lose_life()
 
     def files(self, lid="main"):
         """The save files of a list."""
-        folder = cp.config.id_folders(cp.config.SAVES_DIR).get(lid)
+        folder = cp.config.id_folders(h.saves("Roulette")).get(lid)
         return cp.config.id_files(folder) if folder else []
 
     def test_a_run_from_the_first_match_to_reset(self):
@@ -48,7 +48,7 @@ class Runs(unittest.TestCase):
                          ([self.alpha], 1, 2, 3, None))
         lists = h.read_json(cp.config.id_files(cp.config.LISTS_DIR, "main")[0])
         self.assertFalse({"completed", "lost", "run_start"} & set(lists), "not in the list file any more")
-        app.reset_run()
+        app.mode.reset_run()
         self.assertIsNone(h.read_run("main"))
         past = app.past_runs("main")
         self.assertEqual([(p["result"], p["completed"], len(p["matches"])) for p in past],
@@ -65,7 +65,7 @@ class Runs(unittest.TestCase):
         self.play(self.alpha, True)
         self.play(self.bravo, True)
         h.select(app, self.alpha)
-        app.complete_action()                                # Undo Won
+        app.mode.complete_action()                                # Undo Won
         self.assertEqual([m["char"] for m in h.read_run("main")["matches"]], [self.bravo])
 
     def test_won_and_lost_runs(self):
@@ -73,14 +73,14 @@ class Runs(unittest.TestCase):
         self.play(self.alpha, False)
         self.play(self.alpha, False)
         self.assertEqual(h.read_run("main")["result"], "lost")
-        app.restore_life()
+        app.mode.restore_life()
         self.assertIsNone(h.read_run("main")["result"], "it goes on")
         for c in (self.alpha, self.bravo, self.charlie):
             self.play(c, True)
         run = h.read_run("main")
         self.assertEqual((run["result"], run["status"]), ("won", "current"), "shown until Reset")
         self.assertGreaterEqual(run["end"], run["start"])
-        app.reset_run()
+        app.mode.reset_run()
         self.assertEqual(app.past_runs()[0]["result"], "won")
 
     def test_everything_is_there_after_a_restart(self):
@@ -90,8 +90,8 @@ class Runs(unittest.TestCase):
         before = h.read_run("main")
         h.close(self.app)
         self.app = app = h.start()
-        self.assertEqual((app.completed, app.lost), ({self.alpha}, 1))
-        self.assertEqual(app.cur_list["run_start"], before["running_since"])
+        self.assertEqual((app.completed, app.mode.lost), ({self.alpha}, 1))
+        self.assertEqual(app.mode.progress()["run_start"], before["running_since"])
         app.save_state()
         self.assertEqual(h.read_run("main"), before)
 
@@ -102,19 +102,20 @@ class Runs(unittest.TestCase):
         self.play(self.alpha, True)
         app.lists[lid]["name"] = "Renamed"
         app.save_state()
-        folder = cp.config.id_folders(cp.config.SAVES_DIR)[lid]
+        folder = cp.config.id_folders(h.saves("Roulette"))[lid]
         self.assertEqual(os.path.basename(folder), f"Renamed ({lid})")
-        self.assertEqual(len(os.listdir(folder)), 1)
+        self.assertEqual(len(os.listdir(folder)), 1, "the file with the old name is gone")
+        self.assertTrue(os.listdir(folder)[0].startswith("Renamed_Roulette "), os.listdir(folder))
         app.delete_list(lid)
-        self.assertNotIn(lid, cp.config.id_folders(cp.config.SAVES_DIR))
+        self.assertNotIn(lid, cp.config.id_folders(h.saves("Roulette")))
 
     def test_backups_hold_current_and_past_runs(self):
         app = self.app
         self.play(self.alpha, True)
-        app.reset_run()
+        app.mode.reset_run()
         self.play(self.bravo, True)
         data = json.loads(json.dumps(app.backup_data()))
-        app.reset_run()
+        app.mode.reset_run()
         self.play(self.charlie, False)
         app.apply_backup(data)
         self.assertEqual(app.completed, {self.bravo})
@@ -125,12 +126,14 @@ class Runs(unittest.TestCase):
         self.play(self.alpha, True)
         self.play(self.bravo, False)
         app = self.app
-        old = {k: v for k, v in app.full_list_entry("main").items() if k != "run"}
+        entry = app.full_list_entry("main")
+        old = {**entry, **entry.pop("progress")["roulette"], "current": self.bravo}
+        old.pop("run")
         h.close(app)
         app.delete_saves("main")
         h.write_json(cp.config.id_files(cp.config.LISTS_DIR, "main")[0], old)   # as in 0.1.3
         self.app = app = h.start()
-        self.assertEqual((app.completed, app.lost), ({self.alpha}, 1))
+        self.assertEqual((app.completed, app.mode.lost), ({self.alpha}, 1))
         app.save_state()
         self.assertEqual([m["char"] for m in h.read_run("main")["matches"]], [self.alpha, self.bravo],
                          "the matches come from the Statistics")

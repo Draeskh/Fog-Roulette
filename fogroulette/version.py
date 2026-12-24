@@ -10,4 +10,4 @@ It is raised with every change: the last number by 1 for each delivered change (
 a "major" bump raises the middle number (0.0.22 -> 0.1.0); the first number only changes
 when the owner names it specifically.
 """
-VERSION = "0.1.5"
+VERSION = "0.1.6"

@@ -6,7 +6,7 @@ volume, sound groups and sound files, the headline, the font, the On/Off cards f
 completion progress and Undo, the location tags and the "Restart Now" button. Other cards in
 the window call methods from other files: resource locations (locations.py), lists
 (lists.py), window size and frame (window.py), backup & restore and the problem log
-(state.py), lives and completion switches (game.py), restarting (restart_app in window.py).
+(state.py), lives and completion switches (roulette.py), restarting (restart_app in window.py).
 
 What is a mixin? The main window class FogRoulette (app.py) is built from several "mixin"
 classes, one per area. Python puts them together into one class, so `self` here is always
@@ -358,7 +358,7 @@ class SettingsMixin:
         top_v = tk.Frame(inner_v, bg=SURFACE)
         top_v.pack(fill="x")
         tk.Label(top_v, text="Lives", bg=SURFACE, fg=TEXT, font=font(13, True)).pack(side="left")
-        self.lives_toggle = RoundButton(top_v, "", lambda: self.set_lives_enabled(not self.lives_enabled),
+        self.lives_toggle = RoundButton(top_v, "", lambda: self.modes["roulette"].set_lives_enabled(not self.modes["roulette"].lives_enabled),
                                         "neutral", width=px(84), height=px(34), size=11,
                                         canvas_bg=SURFACE)
         self.lives_toggle.pack(side="right")
@@ -373,12 +373,12 @@ class SettingsMixin:
         tk.Label(amount, text="Lives per List", bg=SURFACE, fg=TEXT, font=font(12)).pack(side="left")
         # Packed with side="right" one after the other, so they appear in reverse order on
         # screen: "-", the number, "+". (\u2212 is a real minus sign, wider than "-".)
-        RoundButton(amount, "+", lambda: self.change_lives_max(1), "neutral", width=px(40),
+        RoundButton(amount, "+", lambda: self.modes["roulette"].change_lives_max(1), "neutral", width=px(40),
                     height=px(34), size=13, canvas_bg=SURFACE).pack(side="right")
-        self.lives_value = tk.Label(amount, text=str(self.lives_max), width=4, bg=SURFACE, fg=TEXT,
+        self.lives_value = tk.Label(amount, text=str(self.modes["roulette"].lives_max), width=4, bg=SURFACE, fg=TEXT,
                                     font=font(14, True))
         self.lives_value.pack(side="right")
-        RoundButton(amount, "\u2212", lambda: self.change_lives_max(-1), "neutral", width=px(40),
+        RoundButton(amount, "\u2212", lambda: self.modes["roulette"].change_lives_max(-1), "neutral", width=px(40),
                     height=px(34), size=13, canvas_bg=SURFACE).pack(side="right")
         self.update_lives_card()
 
@@ -391,7 +391,7 @@ class SettingsMixin:
         tk.Label(top_c, text="Completion Progress", bg=SURFACE, fg=TEXT,
                  font=font(13, True)).pack(side="left")
         self.completion_toggle = RoundButton(
-            top_c, "", lambda: self.set_completion_enabled(not self.completion_enabled),
+            top_c, "", lambda: self.modes["roulette"].set_completion_enabled(not self.modes["roulette"].completion_enabled),
             "neutral", width=px(84), height=px(34), size=11, canvas_bg=SURFACE)
         self.completion_toggle.pack(side="right")
         tk.Label(inner_c, text="Track which characters you have completed: Won! also ticks the "
@@ -1494,11 +1494,11 @@ class SettingsMixin:
         self.update_missing_card()
 
     def update_completion_card(self):
-        """Updates the On/Off button of the Completion Progress card (game.py calls it)."""
+        """Updates the On/Off button of the Completion Progress card (roulette.py calls it)."""
         try:
             if self.completion_toggle is not None:
-                self.completion_toggle.set_text("On" if self.completion_enabled else "Off")
-                self.completion_toggle.set_kind("primary" if self.completion_enabled else "neutral")
+                self.completion_toggle.set_text("On" if self.modes["roulette"].completion_enabled else "Off")
+                self.completion_toggle.set_kind("primary" if self.modes["roulette"].completion_enabled else "neutral")
         except tk.TclError:
             pass
 
@@ -1555,13 +1555,13 @@ class SettingsMixin:
 
     def update_lives_card(self):
         """Updates the Lives card: the On/Off button and the number of lives (dimmed while
-        lives are off). Called by game.py whenever these change."""
+        lives are off). Called by roulette.py whenever these change."""
         try:
             if self.lives_toggle is not None:
-                self.lives_toggle.set_text("On" if self.lives_enabled else "Off")
-                self.lives_toggle.set_kind("primary" if self.lives_enabled else "neutral")
+                self.lives_toggle.set_text("On" if self.modes["roulette"].lives_enabled else "Off")
+                self.lives_toggle.set_kind("primary" if self.modes["roulette"].lives_enabled else "neutral")
             if self.lives_value is not None:
-                self.lives_value.config(text=str(self.lives_max),
-                                        fg=TEXT if self.lives_enabled else DIM)
+                self.lives_value.config(text=str(self.modes["roulette"].lives_max),
+                                        fg=TEXT if self.modes["roulette"].lives_enabled else DIM)
         except tk.TclError:
             pass

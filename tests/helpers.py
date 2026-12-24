@@ -115,9 +115,14 @@ def write_json(path, data):
         json.dump(data, f)
 
 
-def read_run(lid):
-    """The save file of list lid's current run, or None."""
-    folder = cp.config.id_folders(cp.config.SAVES_DIR).get(lid, "")
+def saves(mode="Roulette"):
+    """The folder with the save files of a gamemode (by its name)."""
+    return os.path.join(cp.config.SAVES_DIR, mode)
+
+
+def read_run(lid, mode="Roulette"):
+    """The save file of list lid's current run in a gamemode, or None."""
+    folder = cp.config.id_folders(saves(mode)).get(lid, "")
     for data in map(read_json, cp.config.id_files(folder)) if folder else ():
         if data["status"] == "current":
             return data

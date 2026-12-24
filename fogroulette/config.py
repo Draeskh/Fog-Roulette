@@ -10,14 +10,15 @@ Main parts, in order:
    copy), sound.json (the sound settings, see state.py), the folder locations (one file per resource location, see
    locations.py), the folder characters (a subfolder per location with one file per
    character, see characters.py), the folder lists (one file per list: its
-   members and excluded characters, see state.py), the folder saves (a subfolder per list
-   with one file per run: the progress, see saves.py), the folder statistics (one file per list, see
-   history.py), the folders resources (your zips) and sounds (your sound files),
+   members and excluded characters, see state.py), the folder saves (a subfolder per
+   gamemode and list with one file per run: the progress, see saves.py), the folder statistics
+   (a subfolder per gamemode with one file per list, see history.py), the folders resources (your zips) and sounds (your sound files),
    sound cache (WAV files made for playing), the folder logs (errors.log, the problem log),
    custom_icon.png and "Before restore.json" (made before a backup is restored).
    STATE_FORMAT is the version of these files; move_old_data() puts files of an older
    format aside (into "old data") so the app starts clean; move_renamed_folders() moves
-   the folders renamed in 0.1.2 ("history" -> "statistics", errors.log -> logs).
+   the folders renamed in 0.1.2 ("history" -> "statistics", errors.log -> logs);
+   move_into_gamemodes() moves saves and statistics from before 0.1.6 into "Roulette".
 2. The problem log: log_error() writes a problem to errors.log, log_info() counts the
    entries for the Settings window.
 3. write_json_safely(): saves a JSON file so that it can never end up half-written.
@@ -25,7 +26,8 @@ Main parts, in order:
    program_folder() / program_dir() (built into the program), zip_folders() (both, for
    locations.py).
 5. Window sizes, the custom icon path, the main list id and new_list_data(), which
-   builds the data of one list; HISTORY_MAX, how many runs the history keeps.
+   builds the data of one list, with progress_of() / new_progress() for its progress in a
+   gamemode; HISTORY_MAX, how many runs the history keeps.
 6. move_old_data(): moves saved files of an older format into the "old data" folder.
 Also: IMAGE_EXTS (image file types), BUILTIN_PREFIXES / PROGRAM_PREFIX (location keys of
 zips) and DISABLED_TEXT (status of a disabled location).
@@ -73,11 +75,11 @@ BACKUP_STATE = STATE_FILE + ".bak"             # copy of the last good settings 
 BEFORE_RESTORE = os.path.join(APP_DIR, "Before restore.json")   # made when a backup is restored
 LOGS_DIR = os.path.join(APP_DIR, "logs")         # every log file of the app
 LOG_FILE = os.path.join(LOGS_DIR, "errors.log")  # the Problem Log (log_error)
-STATS_DIR = os.path.join(APP_DIR, "statistics")  # one file per list: games and runs (history.py)
+STATS_DIR = os.path.join(APP_DIR, "statistics")  # <gamemode>, one file per list (history.py)
 LOCATIONS_DIR = os.path.join(APP_DIR, "locations")  # one file per resource location (locations.py)
 CHARS_DIR = os.path.join(APP_DIR, "characters")  # a subfolder per location, one file per character (characters.py)
 LISTS_DIR = os.path.join(APP_DIR, "lists")       # one file per list: members and excluded (state.py)
-SAVES_DIR = os.path.join(APP_DIR, "saves")       # a subfolder per list, one file per run (saves.py)
+SAVES_DIR = os.path.join(APP_DIR, "saves")       # <gamemode>, <list>, one file per run (saves.py)
 SOUND_FILE = os.path.join(APP_DIR, "sound.json")  # the sound settings (state.py)
 OLD_DATA_DIR = os.path.join(APP_DIR, "old data")  # where move_old_data puts outdated files
 # The version of the saved files. 2 = characters and locations have ids. Files without this
@@ -270,24 +272,42 @@ MAIN_LIST = "main"          # id of "All Characters", the list that holds every 
 
 def new_list_data(name, files, folder=None):
     """One list. files: its members (None = automatic: every image, or the images of its
-    resource location when folder is set). Progress and excluded entries are per list.
+    resource location when folder is set). Excluded characters are per list, progress is per
+    list and gamemode.
 
     Returns a new dict with these keys:
     - name: the name shown in the list menu.
     - files: a set of character ids, or None (see above).
     - folder: the id of the resource location this list belongs to, or None.
-    - completed: set of completed character ids.
-    - archived: set of excluded character ids (the code calls them "archived").
-    - current: the selected character, or None.
-    - lost: how many lives have been lost in this list.
-    - run_start: when the current run began (seconds since 1970, see time.time()), or None
-      while no run is going on. Set by the first Won! or Lost! after a reset; used for
-      the run history (game.py).
-    - run: the run the list shows now with its matches (saves.py), or None before the first.
+    - archived: set of excluded character ids (the code calls them "archived"). The same in
+      every gamemode.
+    - progress: {gamemode key: progress}, filled by progress_of when a gamemode needs it.
     Called when a list is created (lists.py, locations.py, app.py, state.py).
     """
-    return {"name": name, "files": files, "folder": folder, "completed": set(),
-            "archived": set(), "current": None, "lost": 0, "run_start": None, "run": None}
+    return {"name": name, "files": files, "folder": folder, "archived": set(), "progress": {}}
+
+
+def new_progress():
+    """The progress of one list in one gamemode (gamemodes.py), before the first match.
+
+    Returns a new dict with these keys:
+    - completed: set of completed character ids.
+    - current: the selected character, or None.
+    - lost: how many lives have been lost.
+    - run_start: when the current run began (seconds since 1970, see time.time()), or None
+      while no run is going on. Set by the first Won! or Lost! after a reset; used for
+      the finished runs in the Statistics (end_run in roulette.py).
+    - run: the run shown now with its matches (saves.py), or None before the first.
+    """
+    return {"completed": set(), "current": None, "lost": 0, "run_start": None, "run": None}
+
+
+def progress_of(lst, mode):
+    """The progress of a list (its dict, see new_list_data) in the gamemode with this key.
+    Made when the gamemode is played on the list for the first time."""
+    if mode not in lst["progress"]:
+        lst["progress"][mode] = new_progress()
+    return lst["progress"][mode]
 
 
 HISTORY_MAX = 1000    # each list keeps this many finished runs (the oldest are dropped)
@@ -319,7 +339,7 @@ def id_file_path(folder, ident, name):
 
 def id_folders(folder):
     """The subfolders of folder named by id_name, as {id: path}. Used for the characters
-    folder (a subfolder per resource location) and the saves folder (one per list)."""
+    folder (a subfolder per resource location) and a gamemode's saves folder (one per list)."""
     found = {}
     try:
         names = sorted(os.listdir(folder))
@@ -435,6 +455,51 @@ def move_renamed_folders():
                 shutil.move(old_log, LOG_FILE)
         except OSError as err:
             log_error("Moving errors.log into the logs folder failed", err)
+
+
+def move_into_gamemodes(mode_name):
+    """Once, for data from before version 0.1.6: the save files and the Statistics had no
+    gamemode. They become those of mode_name ("Roulette"): saves\\<list> goes into
+    saves\\Roulette and statistics\\<list>.json into statistics\\Roulette. The save files get
+    their new names too ("<list>_Roulette <date> (<run id>).json", saves.py).
+
+    First everything that is changed is copied into "old data" (the folder's name says why), so
+    the old files stay available. Called by load_state (state.py) before the files are read.
+    A file that is locked is copied instead. Problems are logged, never raised; what is still
+    missing in the new place is tried again at the next start.
+    """
+    jobs = []                                    # (old path, new path)
+    for ident, src in id_folders(SAVES_DIR).items():
+        jobs.append((src, os.path.join(SAVES_DIR, mode_name, os.path.basename(src))))
+    for src in id_files(STATS_DIR):
+        jobs.append((src, os.path.join(STATS_DIR, mode_name, os.path.basename(src))))
+    jobs = [(src, dst) for src, dst in jobs if not os.path.exists(dst)]
+    if not jobs:
+        return
+    copy = os.path.join(OLD_DATA_DIR, time.strftime("%Y-%m-%d %H-%M-%S") + " before gamemodes")
+    try:
+        for src in (STATE_FILE, LISTS_DIR, SAVES_DIR, STATS_DIR):
+            if os.path.isdir(src):
+                shutil.copytree(src, os.path.join(copy, os.path.basename(src)))
+            elif os.path.isfile(src):
+                os.makedirs(copy, exist_ok=True)
+                shutil.copy2(src, copy)
+    except OSError as err:                       # moving deletes nothing, so it may go on
+        log_error("Copying the files from before the gamemodes failed", err)
+    for src, dst in jobs:
+        try:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            try:
+                os.rename(src, dst)
+            except OSError:                      # locked by another program: a copy will do
+                (shutil.copytree if os.path.isdir(src) else shutil.copy2)(src, dst)
+            if os.path.isdir(dst):
+                list_name = re.sub(r" ?\([^()]*\)$", "", os.path.basename(dst))
+                for path in id_files(dst):
+                    os.rename(path, os.path.join(dst, f"{list_name}_{mode_name} "
+                                                      f"{os.path.basename(path)}"))
+        except OSError as err:
+            log_error(f"Moving {os.path.basename(src)} into its gamemode failed", err)
 
 
 def folder_title(path):

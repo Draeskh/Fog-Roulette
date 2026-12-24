@@ -29,6 +29,9 @@ What Is Tested
              older progress), sound.json and the version file
 - lists      own lists, per-list progress and excluded characters
 - game       rolling, completing, lives, the Game lost and Congratulations pop-ups
+- gamemodes  switching gamemodes: separate progress, settings, selected character and
+             Statistics, the same lists and excluded characters, and saves and
+             Statistics from before 0.1.6 becoming those of Roulette
 - window     headline, size presets, dialog placement, Enter on destructive buttons,
              the steps the loading window shows
 - pictures   parallel loading, the picture cache, memory when resizing
