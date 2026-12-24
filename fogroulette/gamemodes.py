@@ -194,6 +194,7 @@ class ModesMixin:
         self.shown = self.current
         self.save_state()
         self.refresh_all()
+        self.sound.play("gamemode")
         self.mode.opened()
 
     def show_mode_panel(self):

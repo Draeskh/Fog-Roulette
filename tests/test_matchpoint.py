@@ -145,6 +145,46 @@ class Matchpoint(unittest.TestCase):
         click(self.charlie)
         self.assertEqual(app.current, self.charlie)
 
+    def test_the_padlock_has_its_own_sounds(self):
+        app, mode, played = self.app, self.mode, []
+        app.sound.play = lambda event, *_a, **_k: played.append(event)
+        mode.toggle_shortcut("required")
+        h.select(app, self.alpha)
+        mode.mark_completed()
+        app.on_grid_click(type("Event", (), dict(zip(("x", "y"), (
+            v + 60 for v in app.cell_xy(app.grid_names.index(self.bravo)))), x_root=0, y_root=0))())
+        mode.toggle_shortcut("required")
+        app.switch_mode("roulette")
+        self.assertEqual(played, ["lock_on", "partial_win", "locked", "lock_off", "gamemode"])
+
+    def test_the_won_sound_only_when_completed(self):
+        app, played = self.app, []
+        app.sound.play = lambda event, *_a, **_k: played.append(event)
+        self.win(self.alpha, 3)
+        self.assertEqual(played, ["partial_win", "partial_win", "won"])
+        app.switch_mode("roulette")
+        h.select(app, self.bravo)
+        app.mode.mark_completed()
+        self.assertEqual(played[-1], "won", "in Roulette one win completes the character")
+
+    def test_confetti_only_when_completed(self):
+        app, view = self.app, self.app.portrait
+        h.select(app, self.alpha)
+        self.mode.mark_completed()
+        self.assertEqual(view.find_withtag("confetti"), ())
+        self.assertIsNotNone(view.win_anim)
+        texts = [view.itemcget(i, "text") for i in view.find_withtag("winsbar") if view.type(i) == "text"]
+        self.assertEqual(sorted(texts), ["+1", "1 / 3  Wins"])
+        app.undo_last()                                      # in the middle of the animation
+        h.wait_until(app, lambda: view.win_anim is None, 3)
+        self.mode.mark_completed()
+        h.wait_until(app, lambda: view.win_anim is None, 3)
+        texts = [view.itemcget(i, "text") for i in view.find_withtag("winsbar") if view.type(i) == "text"]
+        self.assertEqual(texts, ["1 / 3  Wins"], "nothing is left of it")
+        self.mode.mark_completed()
+        self.mode.mark_completed()
+        self.assertTrue(view.find_withtag("confetti"))
+
     def test_trophy_only_switches_the_big_bar_off(self):
         app, mode = self.app, self.mode
         mode.toggle_shortcut("completion")

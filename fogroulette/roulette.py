@@ -11,7 +11,7 @@ gamemode here, and `self.app` is the main window: self.app.ask() is a message bo
 (dialogs.py), self.app.save_state() saves (state.py), and so on.
 
 Matchpoint Roulette (matchpoint.py) inherits from Roulette and changes some of its rules. The
-small methods it replaces are count_win, uncount_win, win_note, loss_takes_win and tracks.
+small methods it replaces are count_win, uncount_win, win_sound, celebrate, win_note, loss_takes_win and tracks.
 
 MAIN PARTS (in the order they appear)
 1. Settings (Lives, Completion Progress) with their cards in the Settings window, and the panel: the four buttons, the lives counter
@@ -265,14 +265,23 @@ class Roulette(Gamemode):
                 self.end_run("won")          # (saved by the save_state below)
         self.app.save_state()
         self.app.refresh_all()
-        self.app.sound.play("won")
-        self.app.portrait.burst([GREEN, GREEN_DARK, "#a7f3d0", GOLD, "#ffffff"])
+        self.app.sound.play(self.win_sound(name))
+        self.celebrate(name)
         self.app.offer_undo(f"Won with {self.app.shown_name(name)}{self.win_note(name)}",
                         lambda: self.undo_win(lid, name, entry))
         if won_all:
             # Remember which list this was: by the time the pop-up is due, the user may
             # have switched to another list. The 900 ms let the confetti play first.
             self.app.after(900, lambda: self.show_all_done(lid))
+
+    def celebrate(self, name):
+        """What the portrait shows after a win: green confetti."""
+        self.app.portrait.burst([GREEN, GREEN_DARK, "#a7f3d0", GOLD, "#ffffff"])
+
+    def win_sound(self, name):
+        """The sound of a win that was just counted: "won", or "partial_win" in a gamemode where
+        it was only a part of what completes the character (matchpoint.py)."""
+        return "won"
 
     def win_note(self, name):
         """More about a win for the Undo bar, after the character's name (here nothing)."""

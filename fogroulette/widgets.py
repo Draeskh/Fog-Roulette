@@ -974,6 +974,9 @@ class StatsPanel(tk.Canvas):
         self._bar_refs = refs
 
 
+PARTIAL_WIN_SECONDS = 0.7     # how long the wins bar moves after a partial win
+
+
 class PortraitView(tk.Canvas):
     """The big card showing the currently selected character.
 
@@ -981,7 +984,8 @@ class PortraitView(tk.Canvas):
     (Completed / Not completed yet / ROLLING...), the styles button (top right, when the
     character has alternate pictures) and two small shortcut buttons (lower right) of
     the open gamemode (Roulette: lives and completion tracking on or off). Gamemodes that count
-    wins get a small bar with them under the chip (wins_bar in gamemodes.py). Also plays the confetti (burst).
+    wins get a small bar with them under the chip (wins_bar in gamemodes.py). Also
+    plays the confetti (burst) and the short animation of the wins bar (partial_win).
     grid.show_character calls show(); everything is drawn in redraw().
     """
     # How many sized pictures the card keeps (self.sized_images). 80: one roll shows up to
@@ -1003,6 +1007,8 @@ class PortraitView(tk.Canvas):
         self.sized_images = {}                     # its own size-dependent pictures (see redraw)
         self.short_rects = {}                      # "lives" / "completion" shortcut buttons
         self.short_hover = None                    # the shortcut under the mouse, or None
+        self.bar_at, self.bar_img = (0, 0), None   # centre and picture of the wins bar
+        self.win_anim = None                       # partial win: (start time, character, wins)
         self.bind("<Configure>", lambda e: self.redraw())
         self.bind("<Button-1>", self.on_click)
         self.bind("<Motion>", self.on_motion)
@@ -1167,11 +1173,8 @@ class PortraitView(tk.Canvas):
         self.create_text(cx, cyy, text=text, fill=fg, font=font(12, True), tags="ui")
         wins = self.app.mode.wins_bar(self.name)
         if wins:                                   # the wins bar, like a second chip below it
-            bw, bh, by = px(138), px(26), cyy + px(34)
-            full = wins[0] >= wins[1]
-            add(wins_bar_img(bw, bh, *wins, *((GREEN_DARK, GREEN) if full else (ACCENT, ACCENT2))), cx, by)
-            self.create_text(cx, by, text=f"{wins[0]} / {wins[1]}  {'Win' if wins[1] == 1 else 'Wins'}",
-                             fill=TEXT, font=font(11, True), tags="ui")
+            self.bar_at = (cx, cyy + px(34))
+            self.draw_wins_bar(wins)
         # The gamemode's shortcut buttons: 30 px, 14 px from the lower-right corner, 8 px apart,
         # drawn from right to left (Roulette: the trophy on the right, the heart to its left)
         ss, sx, sy = px(30), w - px(14) - px(30), h - px(14) - px(30)     # shortcuts, lower right
@@ -1203,11 +1206,68 @@ class PortraitView(tk.Canvas):
                 self.after(130, lambda: self.flash_shortcut(kind, times - 1))
         self.after(170, off)
 
+    def draw_wins_bar(self, wins):
+        """Draws the wins bar at self.bar_at. wins: (wins, wins needed).
+
+        Right after a partial win (partial_win) it is drawn in motion: the new part fills up,
+        the whole bar lights up and swells a little, and "+1" rises next to it and fades.
+        """
+        self.delete("winsbar")
+        (cx, by), (have, needed) = self.bar_at, wins
+        bw, bh = px(138), px(26)
+        c1, c2 = (GREEN_DARK, GREEN) if have >= needed else (ACCENT, ACCENT2)
+        p = self.win_progress(have)
+        if p is None:
+            img = wins_bar_img(bw, bh, have, needed, c1, c2)
+        else:
+            fill = 1 - (1 - min(1.0, p / 0.55)) ** 3           # quick at first, then slower
+            glow = math.sin(math.pi * p)                       # up and down again: 0, 1, 0
+            # __wrapped__: the function without its cache; these in-between pictures are
+            # shown for one frame only.
+            img = wins_bar_img.__wrapped__(bw + 2 * round(px(5) * glow), bh + 2 * round(px(2) * glow),
+                                           have - 1 + fill, needed, lighten(c1, .4 * glow), lighten(c2, .4 * glow))
+            self.create_text(cx - bw // 2 - px(24), by - round(px(20) * p), text="+1", font=font(14, True),
+                             fill=mix(ACCENT2, SURFACE, max(0.0, p - .5) * 2), tags=("ui", "winsbar"))
+        self.bar_img = img                                     # keeps the picture alive
+        self.create_image(cx, by, image=img, tags=("ui", "winsbar"))
+        self.create_text(cx, by, text=f"{have} / {needed}  {'Win' if needed == 1 else 'Wins'}",
+                         fill=TEXT, font=font(11, True), tags=("ui", "winsbar"))
+
+    def partial_win(self):
+        """The short animation of a win that does not complete the character yet (a completed
+        one gets confetti instead). Called by the gamemode after the win was counted; without
+        a wins bar nothing happens."""
+        wins = self.app.mode.wins_bar(self.name)
+        if wins:
+            running, self.win_anim = self.win_anim, (time.monotonic(), self.name, wins[0])
+            if running is None:
+                self._partial_step()
+
+    def win_progress(self, have):
+        """How far the partial win animation is (0..1), or None when none is running. It ends
+        early when another character or number of wins is shown (a roll, Undo)."""
+        if self.win_anim is None:
+            return None
+        start, name, wins = self.win_anim
+        p = (time.monotonic() - start) / PARTIAL_WIN_SECONDS
+        return p if p < 1 and (name, wins) == (self.name, have) else None
+
+    def _partial_step(self):
+        """One frame of the partial win animation; repeats every 16 ms until it is over."""
+        wins = self.app.mode.wins_bar(self.name)
+        running = bool(wins) and self.win_progress(wins[0]) is not None
+        if not running:
+            self.win_anim = None
+        if wins and self.find_withtag("winsbar"):
+            self.draw_wins_bar(wins)
+        if running:
+            self.after(16, self._partial_step)
+
     def burst(self, palette, count=48):
         """Confetti: `count` small squares fly out of the picture's centre and fall down.
 
-        palette: the colours to pick from. Called when a roll ends (game.py) and by the gamemode when a
-        character is marked completed. Each burst gets its own random tag (on top of the
+        palette: the colours to pick from. Called when a roll ends (game.py) and by the
+        gamemode when a character is marked completed. Each burst gets its own random tag (on top of the
         shared "confetti" tag), so several bursts can run at once and each one deletes
         only its own pieces at the end.
         """

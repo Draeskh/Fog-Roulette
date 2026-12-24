@@ -8,10 +8,11 @@ What this file is responsible for
 
 Main parts, in the order they appear
     1. Building blocks: _env (volume curve), _bell (FM bell tone), _sweep (pitch glide),
-       _whoosh (filtered noise), _mix_into (adds one sound into another) and _stereo_room
+       _whoosh (filtered noise), _clack (metal on metal), _mix_into (adds one sound into another) and _stereo_room
        (turns mono into stereo with a short room echo).
-    2. One recipe per effect: _tick, _land, _complete, _exclude, _reset, _lives_on,
-       _lives_off, _trophy_on, _trophy_off, _lost, _all_done, _game_over, _restore, _undo.
+    2. One recipe per effect: _tick, _land, _complete, _partial, _exclude, _reset, _lives_on,
+       _lives_off, _trophy_on, _trophy_off, _lock_on, _lock_off, _locked, _gamemode, _lost,
+       _all_done, _game_over, _restore, _undo.
        Each returns a list of samples.
     3. SOUND_GROUPS and SOUND_EVENTS: the sounds as the user sees them in Settings - named
        events ("won", "roll_tick", ...) in four groups, each event using one recipe.
@@ -129,6 +130,31 @@ def _whoosh(dur, f0, f1, decay, attack, seed):
     return out
 
 
+def _clack(freq, dur, decay, seed, ring=0.35):
+    """Metal hitting metal: a hard, short click, the building block of the padlock sounds.
+
+    freq is the lowest tone in Hz (lower = a bigger, heavier part), decay how fast it dies
+    away. A piece of metal vibrates at several pitches that do not fit together musically (the
+    ratios below); that is what makes it sound like metal and not like a note. ring is how
+    loud those higher tones are. A burst of bright noise (3 ms, seed as in _whoosh) is the hit.
+    """
+    out = []
+    for i in range(int(dur * SR)):
+        t = i / SR
+        v = math.sin(2 * math.pi * freq * t)
+        for n, ratio in enumerate((2.32, 4.25, 6.63), 1):
+            # The higher a tone, the faster it fades.
+            v += ring * math.sin(2 * math.pi * freq * ratio * t) * math.exp(-t * decay * 0.5 * n)
+        out.append(v * _env(t, 0.0004, decay))
+    rng, prev = random.Random(seed), 0.0
+    n_hit = int(0.003 * SR)
+    for i in range(min(n_hit, len(out))):
+        v = rng.uniform(-1.0, 1.0)
+        out[i] += (v - prev) * 0.7 * (1 - i / n_hit)      # high-passed noise, as in _tick
+        prev = v
+    return out
+
+
 def _mix_into(dst, src, start, level=1.0):
     """Adds the samples of src into dst (in place), starting `start` seconds into dst, at
     volume `level`. Whatever would go past the end of dst is cut off."""
@@ -225,6 +251,15 @@ def _complete():
     return out
 
 
+def _partial():
+    """A win that does not complete the character yet: only the first note of _complete (G5),
+    softer and shorter, with a light pop. The second note comes with the win that completes it."""
+    out = [0.0] * int(0.4 * SR)
+    _mix_into(out, _bell(783.99, 0.35, index=1.0, idx_decay=14.0, decay=11.0), 0.0, 0.8)
+    _mix_into(out, _sweep(240, 140, 0.07, 42.0), 0.0, 0.35)
+    return out
+
+
 def _exclude():
     """Exclude: a short, light 'swipe away': a falling blip over a soft swish."""
     out = [0.0] * int(0.26 * SR)
@@ -281,6 +316,42 @@ def _trophy_off():
     out = [0.0] * int(0.5 * SR)
     _mix_into(out, _bell(1568.0, 0.35, index=1.0, idx_decay=12.0, decay=10.0), 0.0, 0.5)
     _mix_into(out, _bell(1046.5, 0.4, index=1.0, idx_decay=12.0, decay=9.0), 0.08, 0.5)
+    return out
+
+
+def _lock_on():
+    """Padlock closed: the shackle slides in with a small click and snaps shut with a firm,
+    deeper clack."""
+    out = [0.0] * int(0.34 * SR)
+    _mix_into(out, _clack(1450.0, 0.05, 95.0, 11), 0.0, 0.45)
+    _mix_into(out, _clack(620.0, 0.16, 38.0, 12), 0.085, 1.0)
+    _mix_into(out, _sweep(210, 90, 0.10, 34.0, attack=0.002), 0.085, 0.6)     # its weight
+    return out
+
+
+def _lock_off():
+    """Padlock opened: the lock gives with a dry click, and the shackle springs up with a
+    lighter, higher ring."""
+    out = [0.0] * int(0.36 * SR)
+    _mix_into(out, _clack(760.0, 0.07, 70.0, 13), 0.0, 0.8)
+    _mix_into(out, _clack(1850.0, 0.24, 20.0, 14, ring=0.25), 0.07, 0.6)
+    return out
+
+
+def _locked():
+    """A click the padlock does not allow: two quick, dull rattles, like tugging at a lock."""
+    out = [0.0] * int(0.24 * SR)
+    _mix_into(out, _clack(430.0, 0.08, 60.0, 15, ring=0.5), 0.0, 0.8)
+    _mix_into(out, _clack(390.0, 0.10, 52.0, 16, ring=0.5), 0.085, 0.9)
+    return out
+
+
+def _gamemode():
+    """Another gamemode: a soft swish, like turning a page, that ends on an open fifth."""
+    out = [0.0] * int(0.7 * SR)
+    _mix_into(out, [v * 1.6 for v in _whoosh(0.24, 1200, 6000, 9.0, 0.05, 17)], 0.0, 0.6)
+    _mix_into(out, _bell(587.33, 0.45, index=1.0, idx_decay=10.0, decay=7.5), 0.09, 0.6)     # D5
+    _mix_into(out, _bell(880.0, 0.5, index=1.0, idx_decay=10.0, decay=6.5), 0.16, 0.7)       # A5
     return out
 
 
@@ -346,6 +417,7 @@ SOUND_EVENTS = {
     "roll_tick": ("rolling", "Roll Ticks", "tick"),
     "roll_result": ("rolling", "Roll Result", "land"),
     "won": ("results", "Won!", "complete"),
+    "partial_win": ("results", "Partial Win", "partial"),     # not completed yet
     "lost": ("results", "Lost!", "lost"),
     "all_done": ("results", "Congratulations", "all_done"),
     "game_lost": ("results", "Game Lost", "game_over"),
@@ -357,6 +429,10 @@ SOUND_EVENTS = {
     "lives_off": ("shortcuts", "Lives Off", "lives_off"),
     "trophy_on": ("shortcuts", "Completion On", "trophy_on"),
     "trophy_off": ("shortcuts", "Completion Off", "trophy_off"),
+    "lock_on": ("shortcuts", "Padlock On", "lock_on"),
+    "lock_off": ("shortcuts", "Padlock Off", "lock_off"),
+    "locked": ("actions", "Character Locked", "locked"),
+    "gamemode": ("actions", "Switch Gamemode", "gamemode"),
 }
 
 
@@ -438,12 +514,17 @@ class SoundFx:
         "tick": (_tick, 0.0, 0.0, 0.7),
         "land": (_land, 0.4, 0.22, 0.9),
         "complete": (_complete, 0.3, 0.2, 0.85),
+        "partial": (_partial, 0.2, 0.15, 0.65),
         "exclude": (_exclude, 0.0, 0.0, 0.8),
         "reset": (_reset, 0.3, 0.2, 0.8),
         "lives_on": (_lives_on, 0.3, 0.2, 0.85),
         "lives_off": (_lives_off, 0.2, 0.15, 0.8),
         "trophy_on": (_trophy_on, 0.3, 0.2, 0.8),
         "trophy_off": (_trophy_off, 0.2, 0.15, 0.7),
+        "lock_on": (_lock_on, 0.15, 0.12, 0.8),
+        "lock_off": (_lock_off, 0.15, 0.12, 0.75),
+        "locked": (_locked, 0.0, 0.0, 0.7),
+        "gamemode": (_gamemode, 0.3, 0.2, 0.75),
         "lost": (_lost, 0.3, 0.2, 0.85),
         "all_done": (_all_done, 0.5, 0.25, 0.9),
         "game_over": (_game_over, 0.5, 0.25, 0.9),

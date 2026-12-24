@@ -148,7 +148,8 @@ class Matchpoint(Roulette):
         return name == self.current or not (begun and self.locked())
 
     def select_refused(self):
-        """Points at the padlock, which is the reason."""
+        """Points at the padlock, which is the reason, with a rattle."""
+        self.app.sound.play("locked")
         self.app.portrait.flash_shortcut("required")
 
     def shortcuts(self):
@@ -161,7 +162,7 @@ class Matchpoint(Roulette):
             super().toggle_shortcut(kind)
         elif not self.app.rolling:
             self.set_completion_required(not self.completion_required)
-            self.app.sound.play("trophy_on" if self.completion_required else "trophy_off")
+            self.app.sound.play("lock_on" if self.completion_required else "lock_off")
 
     def shown_wins(self, name):
         """The wins to show for a character: a completed one always has all it needs, also when
@@ -227,6 +228,17 @@ class Matchpoint(Roulette):
         else:
             prog["wins"].pop(name, None)
         return done
+
+    def win_sound(self, name):
+        """The big Won! sound only for the win that completes the character."""
+        return "won" if self.is_done(name) else "partial_win"
+
+    def celebrate(self, name):
+        """Confetti only for a completed character; a partial win moves the wins bar."""
+        if self.is_done(name):
+            super().celebrate(name)
+        else:
+            self.app.portrait.partial_win()
 
     def win_note(self, name):
         """The Undo bar after a win: "Won with The Trapper (2 of 3)"."""
