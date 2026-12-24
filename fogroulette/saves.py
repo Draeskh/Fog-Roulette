@@ -22,6 +22,8 @@ began:
      "start", "end": seconds since 1970 (end is None while it goes on),
      "running_since": the list's run_start (see config.new_progress),
      "completed": [ids of the completed characters], "total": characters in play,
+     "wins": {<character id>: <wins so far>}, "wins_needed": <to complete one>
+             (both only in gamemodes that count wins, matchpoint.py),
      "lost": lives lost, "lives": lives at the start (None when Lives were off),
      "matches": [{"char": <character id>, "name": <name shown then>,
                   "result": "won" or "lost", "t": <when>}, ...] oldest first}
@@ -34,7 +36,7 @@ past_runs() reads them for features to come.
 
 IN MEMORY
 The progress of a list in a gamemode (config.new_progress; mode.progress(lid) in gamemodes.py)
-holds "completed", "lost" and "run_start", plus "run":
+holds "completed", "wins", "lost" and "run_start", plus "run":
 None before the first match, else {"id", "start", "end", "result", "total", "lives",
 "matches"} with the meanings above.
 
@@ -139,12 +141,15 @@ class SavesMixin:
         """The run of list lid as plain data for its save file (see the module text)."""
         prog = mode.progress(lid)
         run = prog["run"]
-        return {"version": 1, "id": run["id"], "mode": mode.key, "list": lid,
+        data = {"version": 1, "id": run["id"], "mode": mode.key, "list": lid,
                 "list_name": self.lists[lid]["name"],
                 "status": status, "result": run["result"], "start": run["start"], "end": run["end"],
                 "running_since": prog["run_start"] if status == "current" else None,
                 "completed": sorted(prog["completed"]), "total": run["total"],
                 "lost": prog["lost"], "lives": run["lives"], "matches": run["matches"]}
+        if mode.wins_needed:
+            data.update(wins=dict(prog["wins"]), wins_needed=mode.wins_needed)
+        return data
 
     def save_runs(self):
         """Writes the save file of every run that changed, of all lists and gamemodes. Called by
@@ -157,10 +162,10 @@ class SavesMixin:
                 if lid in folders:
                     id_folder(self.saves_folder(mode), lid, lst["name"])  # follows a renamed list
                 prog, key = mode.progress(lid), (mode.key, lid)
-                if prog["run"] is None and (prog["completed"] or prog["lost"]):
+                if prog["run"] is None and (prog["completed"] or prog["wins"] or prog["lost"]):
                     self.open_run(mode, lid, prog["run_start"])  # progress from before the saves
                 run, old = prog["run"], self.saves_written.get(key)
-                if run and not (run["matches"] or prog["completed"] or prog["lost"]):
+                if run and not (run["matches"] or prog["completed"] or prog["wins"] or prog["lost"]):
                     run = prog["run"] = None                     # everything was undone
                 if run is None:
                     if old:
@@ -208,7 +213,7 @@ class SavesMixin:
 
     def read_current_runs(self):
         """{(gamemode key, list id): progress} of every current run, read at start-up. progress
-        has the form load_lists (state.py) understands: "completed", "lost", "run_start" and
+        has the form load_lists (state.py) understands: "completed", "wins", "lost", "run_start" and
         "run"."""
         runs = {}
         for mode in self.modes.values():
@@ -218,7 +223,7 @@ class SavesMixin:
                 if found:                            # normally exactly one; else the newest
                     _, path, data = max(found, key=lambda f: f[0])
                     key = (mode.key, lid)
-                    runs[key] = {"completed": data.get("completed"), "lost": data.get("lost"),
+                    runs[key] = {"completed": data.get("completed"), "wins": data.get("wins"), "lost": data.get("lost"),
                                  "run_start": data.get("running_since"), "run": data}
                     self.saves_written[key] = (path, json.dumps(data, sort_keys=True))
         return runs
@@ -296,6 +301,8 @@ class SavesMixin:
                     if not data or data.get("status") != "past" or old not in json.dumps(data):
                         continue
                     data["completed"] = [new if c == old else c for c in data.get("completed") or []]
+                    if isinstance(data.get("wins"), dict) and old in data["wins"]:
+                        data["wins"][new] = data["wins"].pop(old)
                     for m in data["matches"]:
                         if isinstance(m, dict) and m.get("char") == old:
                             m["char"] = new

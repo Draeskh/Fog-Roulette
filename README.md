@@ -18,6 +18,17 @@ pip install pillow
 python fog_roulette.py
 ```
 
+## Gamemodes
+
+Choose the gamemode in the drop-down menu above the portrait. Each one keeps its own progress,
+settings and statistics for every list.
+
+- **Roulette:** roll a character and play it. One win completes it, and completed characters are
+  not rolled again. With Lives on, every loss costs a life.
+- **Matchpoint Roulette:** a character needs several wins to be completed (3 by default).
+  - *Losses Cost Wins:* a loss takes one win away. At 0 wins it costs a life, if Lives are on.
+  - *Completion Required:* you stay on a character until it has all its wins.
+
 ## Add characters
 
 No character images are included. Open **Settings > Characters** and add a folder or zip file

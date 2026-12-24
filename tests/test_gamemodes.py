@@ -118,7 +118,8 @@ class Switching(unittest.TestCase):
         app.switch_mode("second")
         self.win(self.alpha)
         app.remove_from_list(lid, self.alpha)
-        self.assertEqual([m.progress(lid)["completed"] for m in app.modes.values()], [set(), set()])
+        self.assertEqual([m.progress(lid)["completed"] for m in app.modes.values()],
+                         [set()] * len(app.modes))
         app.ask.answer = True
         app.delete_list(lid)
         for mode in ("Roulette", "Second Mode"):

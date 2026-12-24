@@ -131,20 +131,13 @@ class ListsMixin:
         """
         if self.rolling:
             return
-        menu = self.make_menu()
-        for lid in self.list_order:
-            if self.lists[lid].get("folder") in self.disabled_locs:
-                continue                           # its location is switched off (Settings)
-            # The spaces line up the names of the entries without a check mark.
-            mark = "\u2713   " if lid == self.active_list else "       "
-            menu.add_command(
-                label=f"{mark}{self.lists[lid]['name']}   ({len(self.list_members(lid))})",
-                command=lambda l=lid: self.switch_list(l))   # l=lid: fix the id for each entry
-        menu.add_separator()
-        menu.add_command(label="       Manage Lists\u2026", command=lambda: self.open_settings("lists"))
-        b = self.list_button
-        # winfo_rootx/rooty: the button's position on the screen; + its height + 4 = below it.
-        self.popup_menu(menu, b.winfo_rootx(), b.winfo_rooty() + b.winfo_height() + px(4))
+        entries = [
+            (self.lists[lid]["name"], lambda l=lid: self.switch_list(l),    # l=lid: this entry's id
+             lid == self.active_list, str(len(self.list_members(lid))))
+            for lid in self.list_order
+            if self.lists[lid].get("folder") not in self.disabled_locs]     # (Settings: disabled)
+        entries += [None, ("Manage Lists\u2026", lambda: self.open_settings("lists"), False, "")]
+        self.open_dropdown(self.list_button, entries)
 
     def switch_list(self, lid):
         """Opens another list (chosen in the drop-down above the grid).
@@ -163,6 +156,7 @@ class ListsMixin:
         self.refresh_archive_window()
         self.update_settings_info()
         self.refresh_lists_card()
+        self.mode.opened()
 
     def list_name_error(self, name, ignore=None):
         """Checks a list name. Returns "" when it is fine, or the problem as a short text.
@@ -322,6 +316,7 @@ class ListsMixin:
         lst["archived"].discard(name)
         for prog in lst["progress"].values():
             prog["completed"].discard(name)
+            prog["wins"].pop(name, None)
             if prog["current"] == name:
                 prog["current"] = None
 

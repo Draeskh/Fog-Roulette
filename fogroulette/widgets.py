@@ -12,6 +12,7 @@ MAIN PARTS (in the order they appear)
 2. LivesPanel: the lives counter (heart, "2 / 3", red bar).
 3. Splash: the small loading window shown while the app starts.
 4. RoundButton: the rounded buttons used everywhere (Roll, Won!, Settings, ...).
+   DropDown: the menu that opens below a drop-down button, with rows as big as the button.
 5. UndoBar: the floating "Excluded The Trapper  [Undo]" bar over the grid.
    Slider: the volume slider in Settings.
 6. StatsPanel: the completion card (trophy, "12 / 40", percentage, animated bar).
@@ -53,9 +54,10 @@ import random
 import time
 import tkinter as tk
 import tkinter.font as tkfont
+from tkinter import ttk
 from PIL import Image, ImageDraw, ImageTk
-from .theme import ACCENT, ACCENT2, BG, BORDER, CARD, DIM, DISABLED_BG, DISABLED_FG, GOLD, GREEN, HEAD_COLOR, LIFE_DARK, LIFE_RED, LIFE_ROSE, MUTED, OFF_BAR_A, OFF_BAR_B, PANEL_HEIGHT, SURFACE, TEXT, darken, font, lighten, mix, px, rgb
-from .graphics import _mask, alt_button_img, caption_glyph, frame_img, glow_img, gradient_rounded, gradient_strip, heart_img, knob_img, nameplate_img, panel_metrics, rounded_img, shortcut_img, trophy_img
+from .theme import ACCENT, ACCENT2, BG, BORDER, CARD, DIM, DISABLED_BG, DISABLED_FG, GOLD, GREEN, GREEN_DARK, HEAD_COLOR, LIFE_DARK, LIFE_RED, LIFE_ROSE, MUTED, OFF_BAR_A, OFF_BAR_B, PANEL_HEIGHT, SURFACE, TEXT, darken, font, lighten, mix, px, rgb
+from .graphics import _mask, alt_button_img, caption_glyph, frame_img, glow_img, gradient_rounded, gradient_strip, heart_img, knob_img, nameplate_img, panel_metrics, rounded_img, shortcut_img, trophy_img, wins_bar_img
 from . import theme
 
 
@@ -519,6 +521,214 @@ class RoundButton(tk.Canvas):
                          fill=fg, font=self.fnt)
 
 
+class DropDown(tk.Frame):
+    """The open menu of a drop-down button: as wide as the button, every row as high as it.
+
+    Used by the gamemode and list buttons and the list filter of the Statistics window, through
+    open_dropdown (dialogs.py). It is not a window of its own but a frame that lies on top of
+    the button's window, just below the button.
+
+    entries: a list of (label, command, checked, note): note is a short text at the right end
+    (or ""); None instead of a tuple is a dividing line.
+
+    While it is open it holds the grab: a click next to it only closes it, like a normal menu.
+    A click on a row, or Up / Down and Enter / Space, chooses; Escape closes. When there are more
+    rows than fit in the window, the list scrolls (wheel, touchpad, scrollbar or arrow keys).
+    """
+
+    def __init__(self, app, button, entries):
+        """app: the main window (for scrolling). button: the RoundButton it belongs to."""
+        top = button.winfo_toplevel()
+        super().__init__(top, bg=BG, highlightthickness=0, bd=0)
+        self.button, self.entries, self.hover = button, entries, None
+        self.row_h, self.pad, self.line_h = button.h, px(5), px(9)
+        self.fnt = tkfont.Font(font=button.fnt)
+        self.small = tkfont.Font(font=font(11))
+        self._refs, self._panel_img = [], None
+        # Where every row begins, measured from the top of the list.
+        self.tops, y = [], 0
+        for e in entries:
+            self.tops.append(y)
+            y += self.line_h if e is None else self.row_h
+        self.total = y
+        gap = px(4)
+        below = top.winfo_rooty() + top.winfo_height() - (button.winfo_rooty() + button.h + gap) - px(12)
+        # At least one row, at most what fits in the window below the button.
+        self.view = max(self.row_h, min(self.total, below - 2 * self.pad))
+        # The rounded panel, and on it the canvas with the rows (only the rows scroll).
+        self.panel = tk.Canvas(self, bg=BG, highlightthickness=0, bd=0)
+        self.panel.pack(fill="both", expand=True)
+        self.canvas = tk.Canvas(self, bg=CARD, highlightthickness=0, bd=0, cursor="hand2",
+                                yscrollincrement=px(14), takefocus=1)
+        self.canvas.configure(scrollregion=(0, 0, 1, self.total))
+        self.scrollbar = None
+        if self.view < self.total:
+            self.scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview,
+                                           style="Dark.Vertical.TScrollbar")
+            self.canvas.configure(yscrollcommand=self.scrollbar.set)
+            self.scrollbar.place(relx=1, x=-self.pad, y=self.pad, anchor="ne", height=self.view)
+            app.wheel_scrollbar(self.scrollbar)
+        # Placed relative to the button, so it stays below it when the window changes.
+        room = self.scrollbar.winfo_reqwidth() + px(3) if self.scrollbar else 0
+        self.canvas.place(x=self.pad, y=self.pad, relwidth=1, width=-2 * self.pad - room,
+                          height=self.view)
+        self.place(in_=button, x=0, rely=1, y=gap, relwidth=1, height=self.view + 2 * self.pad,
+                   bordermode="outside")
+        tk.Misc.lift(self)
+        app.register_scroll(self.canvas)
+        self.panel.bind("<Configure>", lambda e: self.draw_panel(e.width, e.height))
+        self.canvas.bind("<Configure>", lambda e: self.draw())
+        self.canvas.bind("<Motion>", lambda e: self.set_hover(self.row_at(e.y)))
+        self.canvas.bind("<Leave>", lambda e: self.set_hover(None))
+        self.canvas.bind("<ButtonPress-1>", self.on_press)
+        self.canvas.bind("<ButtonRelease-1>", self.on_release)
+        self.canvas.bind("<Key>", self.on_key)
+        self.canvas.bind("<FocusOut>", lambda e: self.after_idle(self.on_focus_out))
+        # With the grab, clicks outside the menu arrive at this frame.
+        for button_number in (1, 2, 3):
+            self.bind(f"<ButtonPress-{button_number}>", self.on_outside)
+        self.pressed = None
+        for i, e in enumerate(entries):               # the open one is visible from the start
+            if e and e[2]:
+                self.show_row(i)
+        self.update_idletasks()
+        self.old_grab = self.grab_current()           # e.g. the Statistics window (modal)
+        try:
+            self.grab_set()
+        except tk.TclError:
+            pass
+        self.canvas.focus_set()
+
+    # ---------- Drawing ----------
+    def draw_panel(self, w, h):
+        """The rounded background with its border."""
+        self._panel_img = rounded_img(w, h, px(12), CARD, BORDER, 1)
+        self.panel.delete("all")
+        self.panel.create_image(0, 0, image=self._panel_img, anchor="nw")
+
+    def draw(self):
+        """Draws every row: check mark, label and note; the row under the mouse is lighter."""
+        c, w = self.canvas, self.canvas.winfo_width()
+        c.delete("all")
+        self._refs = []
+        if w < px(60):
+            return
+        for i, (entry, y) in enumerate(zip(self.entries, self.tops)):
+            if entry is None:
+                c.create_line(px(8), y + self.line_h // 2, w - px(8), y + self.line_h // 2, fill=BORDER)
+                continue
+            label, _command, checked, note = entry
+            if i == self.hover:
+                img = rounded_img(w, self.row_h, px(8), mix(ACCENT, CARD, .45))
+                self._refs.append(img)
+                c.create_image(0, y, image=img, anchor="nw")
+            mid = y + self.row_h / 2
+            if checked:
+                c.create_text(px(20), mid, text="\u2713", fill=ACCENT2, font=self.fnt)
+            room = w - px(36) - px(14)
+            if note:
+                c.create_text(w - px(14), mid, text=note, anchor="e", fill=MUTED, font=self.small)
+                room -= self.small.measure(note) + px(10)
+            c.create_text(px(36), mid, text=fit_text(label, self.fnt, room), anchor="w", fill=TEXT,
+                          font=self.fnt)
+
+    def row_at(self, y):
+        """The number of the row at window position y of the list, or None (a dividing line)."""
+        y = self.canvas.canvasy(y)
+        for i, (entry, row_y) in enumerate(zip(self.entries, self.tops)):
+            if entry is not None and row_y <= y < row_y + self.row_h:
+                return i
+        return None
+
+    def set_hover(self, row):
+        """Highlights a row (None = no row)."""
+        if row != self.hover:
+            self.hover = row
+            self.draw()
+
+    def show_row(self, row):
+        """Scrolls just far enough that this row is completely visible."""
+        if self.view >= self.total:
+            return
+        step = px(14)
+        first, y = self.canvas.canvasy(0), self.tops[row]
+        if y < first:
+            self.canvas.yview_scroll(-math.ceil((first - y) / step), "units")
+        elif y + self.row_h > first + self.view:
+            self.canvas.yview_scroll(math.ceil((y + self.row_h - first - self.view) / step), "units")
+
+    # ---------- Mouse and keyboard ----------
+    def on_press(self, e):
+        """Remembers the pressed row; the choice is made when the button is released."""
+        self.pressed = self.row_at(e.y)
+        return "break"
+
+    def on_release(self, e):
+        """Released on the row that was pressed: choose it."""
+        inside = 0 <= e.x < self.canvas.winfo_width() and 0 <= e.y < self.canvas.winfo_height()
+        if self.pressed is not None and inside and self.row_at(e.y) == self.pressed:
+            self.choose(self.pressed)
+        return "break"
+
+    def on_outside(self, e):
+        """A click next to the menu closes it and does nothing else."""
+        if not (0 <= e.x < self.winfo_width() and 0 <= e.y < self.winfo_height()):
+            self.close()
+        return "break"
+
+    def on_key(self, e):
+        """Up / Down, Enter / Space and Escape. No key reaches the app while the menu is open."""
+        if e.keysym == "Escape":
+            self.close()
+        elif e.keysym in ("Return", "KP_Enter", "space"):
+            if self.hover is not None:
+                self.choose(self.hover)
+        elif e.keysym in ("Up", "Down"):
+            rows = [i for i, entry in enumerate(self.entries) if entry is not None]
+            if self.hover in rows:
+                at = rows.index(self.hover) + (1 if e.keysym == "Down" else -1)
+            else:                                     # begin at the open entry, else at the top
+                at = next((n for n, i in enumerate(rows) if self.entries[i][2]), 0)
+            row = rows[max(0, min(at, len(rows) - 1))]
+            self.show_row(row)
+            self.set_hover(row)
+        return "break"
+
+    def on_focus_out(self):
+        """The keyboard focus went away: to another program, or to a pop-up of the app that
+        opened by itself. Then the menu closes."""
+        try:
+            if not self.winfo_exists() or self.focus_get() is self.canvas:
+                return
+            self.close()
+        except (KeyError, tk.TclError):
+            pass
+
+    def choose(self, row):
+        """Closes the menu and runs the command of a row."""
+        command = self.entries[row][1]
+        self.close()
+        command()
+
+    def close(self):
+        """Removes the menu. The window that held the grab before gets it back, unless a pop-up
+        took it meanwhile."""
+        try:
+            if not self.winfo_exists():
+                return
+            mine = self.grab_current() in (self, None)
+            self.grab_release()
+            top = self.winfo_toplevel()
+            focused = self.focus_get() is self.canvas
+            self.destroy()
+            if mine and self.old_grab is not None and self.old_grab.winfo_exists():
+                self.old_grab.grab_set()
+            if focused:
+                top.focus_set()                       # Space and Enter work again
+        except (KeyError, tk.TclError):
+            pass
+
+
 class DotsButton(tk.Canvas):
     """A small button with three dots, the usual sign for "more options".
 
@@ -770,7 +980,8 @@ class PortraitView(tk.Canvas):
     Draws the picture in a coloured frame with a glow, the name plate, a status "chip"
     (Completed / Not completed yet / ROLLING...), the styles button (top right, when the
     character has alternate pictures) and two small shortcut buttons (lower right) of
-    the open gamemode (Roulette: lives and completion tracking on or off). Also plays the confetti (burst).
+    the open gamemode (Roulette: lives and completion tracking on or off). Gamemodes that count
+    wins get a small bar with them under the chip (wins_bar in gamemodes.py). Also plays the confetti (burst).
     grid.show_character calls show(); everything is drawn in redraw().
     """
     # How many sized pictures the card keeps (self.sized_images). 80: one roll shows up to
@@ -812,7 +1023,7 @@ class PortraitView(tk.Canvas):
         return bool(r and r[0] <= x <= r[2] and r[1] <= y <= r[3])
 
     def over_short(self, x, y):
-        """The shortcut button at (x, y): "lives", "completion" or None."""
+        """The shortcut button at (x, y): "lives", "completion", "required" or None."""
         for kind, r in self.short_rects.items():
             if r[0] <= x <= r[2] and r[1] <= y <= r[3]:
                 return kind
@@ -831,7 +1042,7 @@ class PortraitView(tk.Canvas):
         self.set_short_hover(kind)
 
     def on_click(self, event):
-        """Left click: a shortcut button toggles lives / completion (the gamemode's toggle_shortcut);
+        """Left click: a shortcut button switches its feature (the gamemode's toggle_shortcut);
         the styles button opens the style menu just below it (locations.open_style_menu)."""
         kind = self.over_short(event.x, event.y)
         if kind:
@@ -847,12 +1058,13 @@ class PortraitView(tk.Canvas):
         """For a canvas of w x h: (picture size, centre x, top y of the picture).
 
         The picture is at least 48 px and at most 340 px, keeps 32 px free on each side, and
-        leaves room below it for the name plate and the status chip. The whole block
-        (picture + name + chip) is centred vertically. Used by redraw and burst.
+        leaves room below it for the name plate, the status chip and (when the gamemode has one)
+        the wins bar. The whole block (picture + name + chip + bar) is centred vertically. Used by redraw and burst.
         """
         # The portrait shrinks to whatever height is left (with room for name + status below)
-        size = int(max(px(48), min(w - px(64), h - px(124), px(340))))
-        content = size + px(100)   # portrait + name + status chip
+        bar = px(36) if self.app.mode.wins_bar(None) else 0
+        size = int(max(px(48), min(w - px(64), h - px(124) - bar, px(340))))
+        content = size + px(100) + bar   # portrait + name + status chip + wins bar
         return size, w // 2, max(px(12), (h - content) // 2)
 
     def redraw(self):
@@ -953,6 +1165,13 @@ class PortraitView(tk.Canvas):
         cyy = ny + px(46)
         add(rounded_img(cw, ch, ch // 2, chip_fill), cx, cyy)
         self.create_text(cx, cyy, text=text, fill=fg, font=font(12, True), tags="ui")
+        wins = self.app.mode.wins_bar(self.name)
+        if wins:                                   # the wins bar, like a second chip below it
+            bw, bh, by = px(138), px(26), cyy + px(34)
+            full = wins[0] >= wins[1]
+            add(wins_bar_img(bw, bh, *wins, *((GREEN_DARK, GREEN) if full else (ACCENT, ACCENT2))), cx, by)
+            self.create_text(cx, by, text=f"{wins[0]} / {wins[1]}  {'Win' if wins[1] == 1 else 'Wins'}",
+                             fill=TEXT, font=font(11, True), tags="ui")
         # The gamemode's shortcut buttons: 30 px, 14 px from the lower-right corner, 8 px apart,
         # drawn from right to left (Roulette: the trophy on the right, the heart to its left)
         ss, sx, sy = px(30), w - px(14) - px(30), h - px(14) - px(30)     # shortcuts, lower right
@@ -969,6 +1188,20 @@ class PortraitView(tk.Canvas):
         while len(self.sized_images) > self.SIZED_MAX:
             self.sized_images.pop(next(iter(self.sized_images)))
         self.tag_raise("confetti")                 # flying confetti stays on top of the card
+
+    def flash_shortcut(self, kind, times=2):
+        """Lights the shortcut button `kind` up briefly, `times` times, to point at it (the
+        padlock, when it does not allow a click on a card)."""
+        self.short_hover = kind
+        self.redraw()
+
+        def off():
+            """Back to normal, and once more if there are flashes left."""
+            self.short_hover = None
+            self.redraw()
+            if times > 1:
+                self.after(130, lambda: self.flash_shortcut(kind, times - 1))
+        self.after(170, off)
 
     def burst(self, palette, count=48):
         """Confetti: `count` small squares fly out of the picture's centre and fall down.

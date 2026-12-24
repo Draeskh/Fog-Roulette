@@ -4,7 +4,7 @@ WHAT THIS FILE IS FOR
 A gamemode is a set of rules for playing: the buttons and bars under the main portrait, what
 they do, its settings, and its own progress and Statistics. The app always has one open
 gamemode (self.mode); the drop-down above the portrait changes it. Roulette (roulette.py) is
-the first one.
+the first one, Matchpoint Roulette (matchpoint.py) the second.
 
 What a gamemode owns, and what it does not:
 - its own: the panel under the portrait, the shortcut buttons on the portrait, what Space,
@@ -46,6 +46,7 @@ class Gamemode:
     """
     key = ""            # used in saved files; must never change
     name = ""           # shown to the user
+    wins_needed = 0     # wins that complete a character, when the gamemode counts them; else 0
 
     def __init__(self, app):
         """Called once at start-up, before the settings are read and the window is built."""
@@ -87,6 +88,16 @@ class Gamemode:
         the save file with every match (saves.py)."""
         return None
 
+    @property
+    def tracks(self):
+        """Each gamemode: do wins complete characters right now? False: nothing counts as
+        completed, and the grid cannot be sorted by it."""
+        return True
+
+    def opened(self):
+        """Each gamemode: called when it is opened, when another list is opened in it, at
+        start-up, and when the Settings window closes. For changes that wait until then."""
+
     # ---------- Settings ----------
     def load_settings(self, data):
         """Each gamemode: takes over its saved settings (data: a dict made by settings_data;
@@ -95,6 +106,13 @@ class Gamemode:
     def settings_data(self):
         """Each gamemode: its settings as plain data for state.json."""
         return {}
+
+    def setting_cards(self):
+        """Each gamemode: its cards in Settings > Gameplay, top to bottom, as a list of dicts:
+        title and text; switch=(attribute, set method) for an On/Off button; number=(label,
+        attribute, change method) for a number with - and +. The methods get the new state
+        (True/False) or the change (+1/-1). settings.py builds the cards (mode_card)."""
+        return []
 
     # ---------- The panel under the portrait ----------
     def build(self, parent):
@@ -110,6 +128,14 @@ class Gamemode:
         """Each gamemode: may a roll start now? (Space works even while a button is grey.)"""
         return bool(self.app.characters)
 
+    def can_select(self, name):
+        """Each gamemode: may the user select character name now (a click on its card, or Won! in
+        the card menu)?"""
+        return True
+
+    def select_refused(self):
+        """Each gamemode: called after a click that can_select did not allow, to show why."""
+
     # ---------- The portrait ----------
     def shortcuts(self):
         """Each gamemode: the little round buttons in the lower right corner of the portrait, as
@@ -122,6 +148,15 @@ class Gamemode:
     def status_text(self, done):
         """Each gamemode: the text below the name of the selected character. done: is_done."""
         return "Completed" if done else "Not completed yet"
+
+    def wins_bar(self, name):
+        """Each gamemode: (wins, wins needed) of a character for the small bar under the status
+        text, or None for no bar at all. name is None while nobody is selected."""
+        return None
+
+    def card_badge(self, name):
+        """Each gamemode: a short text for the corner of a character's card, or None."""
+        return None
 
     # ---------- Keys and the grid ----------
     def on_space(self):
@@ -144,13 +179,9 @@ class ModesMixin:
         """The drop-down above the portrait: every gamemode, a check mark on the open one."""
         if self.rolling:
             return
-        menu = self.make_menu()
-        for key, mode in self.modes.items():
-            # The spaces line up the names of the entries without a check mark.
-            mark = "\u2713   " if mode is self.mode else "       "
-            menu.add_command(label=mark + mode.name, command=lambda k=key: self.switch_mode(k))
-        b = self.mode_button
-        self.popup_menu(menu, b.winfo_rootx(), b.winfo_rooty() + b.winfo_height() + px(4))
+        self.open_dropdown(self.mode_button, [
+            (mode.name, lambda k=key: self.switch_mode(k), mode is self.mode, "")
+            for key, mode in self.modes.items()])
 
     def switch_mode(self, key):
         """Opens another gamemode: its panel, its progress on the open list and its selected
@@ -163,6 +194,7 @@ class ModesMixin:
         self.shown = self.current
         self.save_state()
         self.refresh_all()
+        self.mode.opened()
 
     def show_mode_panel(self):
         """Shows the panel of the open gamemode under the portrait and its name on the

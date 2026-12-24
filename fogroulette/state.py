@@ -380,7 +380,7 @@ class StateMixin:
     def full_list_entry(self, lid):
         """One list with its progress and current run in every gamemode, for backups."""
         return dict(self.list_entry(lid), progress={
-            k: {"completed": sorted(p["completed"]), "lost": p["lost"], "run_start": p["run_start"],
+            k: {"completed": sorted(p["completed"]), "wins": p["wins"], "lost": p["lost"], "run_start": p["run_start"],
                 "run": p["run"]} for k, p in sorted(self.lists[lid]["progress"].items())})
 
     def save_lists(self):
@@ -545,6 +545,9 @@ class StateMixin:
         done = saved.get("completed")
         prog["run"] = self.checked_run(saved.get("run"))
         prog["completed"] = {str(v) for v in done} if isinstance(done, list) else set()
+        wins = saved.get("wins")
+        prog["wins"] = {str(c): n for c, n in (wins if isinstance(wins, dict) else {}).items()
+                        if isinstance(n, int) and not isinstance(n, bool) and n > 0}
         try:
             prog["lost"] = max(0, int(saved.get("lost") or 0))       # lives lost so far
         except (TypeError, ValueError):

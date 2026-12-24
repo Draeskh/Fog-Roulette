@@ -2,11 +2,11 @@
 
 This file holds SettingsMixin: it builds the Settings window and holds the methods for the
 settings shown there that do not belong to another area: the app icon, sound on/off and
-volume, sound groups and sound files, the headline, the font, the On/Off cards for lives,
-completion progress and Undo, the location tags and the "Restart Now" button. Other cards in
+volume, sound groups and sound files, the headline, the font, the cards of the gamemodes
+(mode_card, update_mode_cards), Undo, the location tags and the "Restart Now" button. Other cards in
 the window call methods from other files: resource locations (locations.py), lists
 (lists.py), window size and frame (window.py), backup & restore and the problem log
-(state.py), lives and completion switches (roulette.py), restarting (restart_app in window.py).
+(state.py), the cards of the gamemodes (setting_cards in roulette.py and matchpoint.py), restarting (restart_app in window.py).
 
 What is a mixin? The main window class FogRoulette (app.py) is built from several "mixin"
 classes, one per area. Python puts them together into one class, so `self` here is always
@@ -43,7 +43,7 @@ Important ideas:
   stored in lists like self.icon_refs and self.icon_tile_refs.
 - "Modal" means: while the window is open, the main window cannot be used (a "grab").
 - after(ms, func) asks tkinter to call func once, ms milliseconds later, without waiting.
-- Many widget attributes (self.sound_toggle, self.lives_toggle ...) start as None in app.py
+- Many widget attributes (self.sound_toggle, self.undo_toggle ...) start as None in app.py
   and still point to destroyed widgets after the Settings window closes. So the update
   methods check for None and catch tk.TclError, the error tkinter raises for a widget that
   no longer exists.
@@ -351,57 +351,16 @@ class SettingsMixin:
         # arguments tkinter passes, which are not needed.)
         self.headline_var.trace_add("write", lambda *a: self.on_headline_edit())
 
-        # ----- Gameplay tab: Lives card -----
-        card_v = tk.Frame(pages["gameplay"], bg=SURFACE, highlightbackground=BORDER, highlightthickness=1)
-        inner_v = tk.Frame(card_v, bg=SURFACE)
-        inner_v.pack(fill="x", padx=px(18), pady=px(16))
-        top_v = tk.Frame(inner_v, bg=SURFACE)
-        top_v.pack(fill="x")
-        tk.Label(top_v, text="Lives", bg=SURFACE, fg=TEXT, font=font(13, True)).pack(side="left")
-        self.lives_toggle = RoundButton(top_v, "", lambda: self.modes["roulette"].set_lives_enabled(not self.modes["roulette"].lives_enabled),
-                                        "neutral", width=px(84), height=px(34), size=11,
-                                        canvas_bg=SURFACE)
-        self.lives_toggle.pack(side="right")
-        tk.Label(inner_v, text="Count lives while you play: the counter under the buttons is active and "
-                               "Lost! also takes one life. Every list has its own lives; "
-                               "Reset gives them back. Click the counter to restore a life. "
-                               "(Shortcut: the heart on the portrait.)",
-                 bg=SURFACE, fg=MUTED, font=font(11), justify="left",
-                 wraplength=px(440)).pack(anchor="w", pady=(px(2), px(8)))
-        amount = tk.Frame(inner_v, bg=SURFACE)
-        amount.pack(fill="x")
-        tk.Label(amount, text="Lives per List", bg=SURFACE, fg=TEXT, font=font(12)).pack(side="left")
-        # Packed with side="right" one after the other, so they appear in reverse order on
-        # screen: "-", the number, "+". (\u2212 is a real minus sign, wider than "-".)
-        RoundButton(amount, "+", lambda: self.modes["roulette"].change_lives_max(1), "neutral", width=px(40),
-                    height=px(34), size=13, canvas_bg=SURFACE).pack(side="right")
-        self.lives_value = tk.Label(amount, text=str(self.modes["roulette"].lives_max), width=4, bg=SURFACE, fg=TEXT,
-                                    font=font(14, True))
-        self.lives_value.pack(side="right")
-        RoundButton(amount, "\u2212", lambda: self.modes["roulette"].change_lives_max(-1), "neutral", width=px(40),
-                    height=px(34), size=13, canvas_bg=SURFACE).pack(side="right")
-        self.update_lives_card()
-
-        # ----- Gameplay tab: Completion Progress card -----
-        card_c = tk.Frame(pages["gameplay"], bg=SURFACE, highlightbackground=BORDER, highlightthickness=1)
-        inner_c = tk.Frame(card_c, bg=SURFACE)
-        inner_c.pack(fill="x", padx=px(18), pady=px(16))
-        top_c = tk.Frame(inner_c, bg=SURFACE)
-        top_c.pack(fill="x")
-        tk.Label(top_c, text="Completion Progress", bg=SURFACE, fg=TEXT,
-                 font=font(13, True)).pack(side="left")
-        self.completion_toggle = RoundButton(
-            top_c, "", lambda: self.modes["roulette"].set_completion_enabled(not self.modes["roulette"].completion_enabled),
-            "neutral", width=px(84), height=px(34), size=11, canvas_bg=SURFACE)
-        self.completion_toggle.pack(side="right")
-        tk.Label(inner_c, text="Track which characters you have completed: Won! also ticks the "
-                               "character off, and the progress bar under the buttons is active. "
-                               "While it is off the bar is greyed out, Won! only records the win, "
-                               "and every character can be rolled. "
-                               "(Shortcut: the trophy on the portrait.)",
-                 bg=SURFACE, fg=MUTED, font=font(11), justify="left",
-                 wraplength=px(440)).pack(anchor="w", pady=(px(2), 0))
-        self.update_completion_card()
+        # ----- Gameplay tab: the cards of every gamemode, under its name -----
+        self.mode_widgets = {}
+        mode_cards = []
+        for mode in self.modes.values():
+            mode_cards.append(tk.Label(pages["gameplay"], text=mode.name, bg=BG, fg=HEAD_COLOR,
+                                       font=font(15, True), anchor="w"))
+            mode_cards += [self.mode_card(pages["gameplay"], mode, **c) for c in mode.setting_cards()]
+        mode_cards.append(tk.Label(pages["gameplay"], text="Every Gamemode", bg=BG, fg=HEAD_COLOR,
+                                   font=font(15, True), anchor="w"))
+        self.update_mode_cards()
 
         # ----- Appearance tab: Window size card -----
         card2 = tk.Frame(pages["appearance"], bg=SURFACE, highlightbackground=BORDER, highlightthickness=1)
@@ -696,7 +655,7 @@ class SettingsMixin:
         win.bind("<Destroy>", lambda e: e.widget is win and self.forget_settings_widgets())
 
         # Which cards go on which tab, top to bottom. To move a card, change it here.
-        layout = {"characters": [card, card_m, card_l], "gameplay": [card_v, card_c, card_u], "sound": [card_s] + group_cards, "history": [card_hist],
+        layout = {"characters": [card, card_m, card_l], "gameplay": mode_cards + [card_u], "sound": [card_s] + group_cards, "history": [card_hist],
                   "appearance": [card_h, card_font, card_t, card2, card_f, card3], "data": [card_b, card_log],
                   "about": [card_a]}
         for key, cards in layout.items():
@@ -1469,6 +1428,11 @@ class SettingsMixin:
         catch tk.TclError instead.
         """
         self.save_headline_now()
+        self.mode_widgets = {}
+        # Lets the open gamemode apply changes that wait for Settings to close (a moment later,
+        # when this window is gone; not when the whole app is closing).
+        if not self.closing:
+            self.after(50, self.settings_closed)
         self.log_label = self.log_buttons = None
         self.rescan_label = None
         self.settings_pages, self.tab_buttons = None, {}
@@ -1482,6 +1446,12 @@ class SettingsMixin:
         self.sound_group_widgets = {}
         self.undo_toggle = self.undo_label = self.undo_slider = None
 
+    def settings_closed(self):
+        """Shortly after the Settings window closed: see Gamemode.opened (gamemodes.py). Skipped
+        when Settings is open again already."""
+        if self.settings_win is None or not self.settings_win.winfo_exists():
+            self.mode.opened()
+
     def update_settings_info(self):
         """Refreshes the Resource Locations card and the Characters without an Image card,
         if the Settings window is open.
@@ -1493,12 +1463,52 @@ class SettingsMixin:
         self.refresh_locations_card()
         self.update_missing_card()
 
-    def update_completion_card(self):
-        """Updates the On/Off button of the Completion Progress card (roulette.py calls it)."""
+    def mode_card(self, page, mode, title, text, switch=None, number=None):
+        """Builds one card of a gamemode for the Gameplay tab and returns it. The arguments
+        after mode are explained at setting_cards in gamemodes.py."""
+        card = tk.Frame(page, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1)
+        inner = tk.Frame(card, bg=SURFACE)
+        inner.pack(fill="x", padx=px(18), pady=px(16))
+        top = tk.Frame(inner, bg=SURFACE)
+        top.pack(fill="x")
+        tk.Label(top, text=title, bg=SURFACE, fg=TEXT, font=font(13, True)).pack(side="left")
+        if switch:
+            attr, setter = switch
+            btn = RoundButton(top, "", lambda: setter(not getattr(mode, attr)), "neutral",
+                              width=px(84), height=px(34), size=11, canvas_bg=SURFACE)
+            btn.pack(side="right")
+            self.mode_widgets[mode.key, attr] = btn
+        tk.Label(inner, text=text, bg=SURFACE, fg=MUTED, font=font(11), justify="left",
+                 wraplength=px(440)).pack(anchor="w", pady=(px(2), px(8) if number else 0))
+        if number:
+            label, number_attr, change = number
+            row = tk.Frame(inner, bg=SURFACE)
+            row.pack(fill="x")
+            tk.Label(row, text=label, bg=SURFACE, fg=TEXT, font=font(12)).pack(side="left")
+            # Packed with side="right" one after the other, so they appear in reverse order on
+            # screen: "-", the number, "+". (\u2212 is a real minus sign, wider than "-".)
+            RoundButton(row, "+", lambda: change(1), "neutral", width=px(40), height=px(34),
+                        size=13, canvas_bg=SURFACE).pack(side="right")
+            value = tk.Label(row, width=4, bg=SURFACE, fg=TEXT, font=font(14, True))
+            value.pack(side="right")
+            RoundButton(row, "\u2212", lambda: change(-1), "neutral", width=px(40), height=px(34),
+                        size=13, canvas_bg=SURFACE).pack(side="right")
+            self.mode_widgets[mode.key, number_attr] = value
+        return card
+
+    def update_mode_cards(self):
+        """Updates the On/Off buttons and numbers of the gamemode cards. Called by the gamemodes
+        whenever a setting changes; does nothing while Settings is closed."""
         try:
-            if self.completion_toggle is not None:
-                self.completion_toggle.set_text("On" if self.modes["roulette"].completion_enabled else "Off")
-                self.completion_toggle.set_kind("primary" if self.modes["roulette"].completion_enabled else "neutral")
+            for (key, attr), widget in self.mode_widgets.items():
+                value = getattr(self.modes[key], attr)
+                if isinstance(widget, RoundButton):
+                    widget.set_text("On" if value else "Off")
+                    widget.set_kind("primary" if value else "neutral")
+                else:
+                    # The number of lives is dimmed while lives are off.
+                    on = attr != "lives_max" or self.modes[key].lives_enabled
+                    widget.config(text=str(value), fg=TEXT if on else DIM)
         except tk.TclError:
             pass
 
@@ -1552,16 +1562,3 @@ class SettingsMixin:
         variable triggers on_headline_edit, which applies and saves it."""
         if self.headline_var is not None:
             self.headline_var.set(DEFAULT_HEADLINE)
-
-    def update_lives_card(self):
-        """Updates the Lives card: the On/Off button and the number of lives (dimmed while
-        lives are off). Called by roulette.py whenever these change."""
-        try:
-            if self.lives_toggle is not None:
-                self.lives_toggle.set_text("On" if self.modes["roulette"].lives_enabled else "Off")
-                self.lives_toggle.set_kind("primary" if self.modes["roulette"].lives_enabled else "neutral")
-            if self.lives_value is not None:
-                self.lives_value.config(text=str(self.modes["roulette"].lives_max),
-                                        fg=TEXT if self.modes["roulette"].lives_enabled else DIM)
-        except tk.TclError:
-            pass

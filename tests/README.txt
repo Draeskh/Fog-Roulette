@@ -7,7 +7,7 @@ Only some areas:                       python tests\run_all.py saving lists
 
 What Happens
 - Small app windows open and close by themselves. Please don't click into them.
-- It takes about four minutes.
+- It takes about five minutes.
 - Everything runs in temporary folders that are removed afterwards. Your own progress,
   settings, pictures and the resources folder are never read or changed.
 - No sound is heard: sounds are made and "played" through a silent stand-in.
@@ -29,9 +29,12 @@ What Is Tested
              older progress), sound.json and the version file
 - lists      own lists, per-list progress and excluded characters
 - game       rolling, completing, lives, the Game lost and Congratulations pop-ups
+- dropdown   the big menus of the drop-down buttons: size, mouse, keyboard, scrolling
 - gamemodes  switching gamemodes: separate progress, settings, selected character and
              Statistics, the same lists and excluded characters, and saves and
              Statistics from before 0.1.6 becoming those of Roulette
+- matchpoint Matchpoint Roulette: wins per character, Losses Cost Wins, Completion
+             Required, the trophy, changing Wins Needed during a run
 - window     headline, size presets, dialog placement, Enter on destructive buttons,
              the steps the loading window shows
 - pictures   parallel loading, the picture cache, memory when resizing

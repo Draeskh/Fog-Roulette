@@ -594,6 +594,10 @@ class CharactersMixin:
                     if new is not None:
                         ids.add(new)
             for prog in progress:
+                if old in prog["wins"]:              # the wins of both together
+                    wins = prog["wins"].pop(old)
+                    if new is not None:
+                        prog["wins"][new] = prog["wins"].get(new, 0) + wins
                 if prog["current"] == old:
                     prog["current"] = new
         if old in self.styles:

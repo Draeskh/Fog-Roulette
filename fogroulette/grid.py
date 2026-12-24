@@ -58,7 +58,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from PIL import ImageTk
 from .config import DISABLED_TEXT, HINT_TEXT, SORT_MODES
-from .theme import ACCENT, ACCENT2, BORDER, CARD, CARD_DONE, GOLD, GREEN, GREEN_DARK, GRID_SIZES, GRID_TWO_LINE, MUTED, TEXT, font, mix, px
+from .theme import ACCENT, ACCENT2, BORDER, CARD, CARD_DONE, GOLD, GREEN, GREEN_DARK, GRID_SIZES, GRID_TWO_LINE, MUTED, SURFACE, TEXT, font, mix, px
 from .graphics import PLATE, alt_button_img, check_badge, glow_img, nameplate_img, rounded_img
 from .images import BASE_PX, build_thumb_pair, tidy_cache, tile_from_base
 from .widgets import fit_text
@@ -413,7 +413,7 @@ class GridMixin:
         menu = self.make_menu()
         for mode, label in SORT_MODES:
             # Without the completion progress nothing counts as completed.
-            off = mode == "open" and not dict(self.mode.shortcuts()).get("completion", True)
+            off = mode == "open" and not self.mode.tracks
             # The spaces line up the labels of entries without a check mark.
             menu.add_command(label=("\u2713   " if mode == self.sort_by else "       ") + label,
                              state="disabled" if off else "normal",
@@ -729,6 +729,13 @@ class GridMixin:
                           font=font(size), justify="center")
             if done:
                 c.create_image(x0 + px(16), y0 + px(16), image=badge)   # check mark, top left
+            note = None if done else self.mode.card_badge(name)
+            if note:                                 # e.g. "2/3" wins, in the same corner
+                nw = self.f_tag.measure(note) + px(14)
+                pill = rounded_img(nw, px(20), px(10), mix(ACCENT, SURFACE, .45), ACCENT2, 1)
+                self.grid_refs.append(pill)
+                c.create_image(x0 + px(6), y0 + px(6), image=pill, anchor="nw")
+                c.create_text(x0 + px(6) + nw / 2, y0 + px(16), text=note, fill=TEXT, font=font(9, True))
             tag = tags[name]
             if tag:
                 # The location tag (characters.py decides when): a small pill in its own row
@@ -1027,7 +1034,8 @@ class GridMixin:
         1. The window under the mouse is looked up from the screen position (winfo_containing)
            - not from the widget that got the event, which can be a different one.
         2. If that is one of the scrollable windows (every window that called register_scroll:
-           Settings, Excluded, Statistics, Unmatched Characters, the list editor),
+           Settings, Excluded, Statistics, Unmatched Characters, the list editor) or an open
+           drop-down menu (DropDown in widgets.py),
            its list scrolls.
         3. While one of those windows is open, the main window cannot be used (they are
            modal), so the wheel scrolls that window wherever the mouse is.
@@ -1099,7 +1107,8 @@ class GridMixin:
         """Left click on the grid: show this character in the main portrait without rolling.
 
         A click on a card's styles button opens the style menu instead. The choice becomes
-        the current character of the active list and is saved. Ignored while rolling.
+        the current character of the active list and is saved. Ignored while rolling and
+        while the gamemode does not allow it (can_select).
         """
         if self.rolling:
             return
@@ -1112,6 +1121,9 @@ class GridMixin:
             self.open_style_menu(name, event.x_root, event.y_root)
             return
         if name == self.current:
+            return
+        if not self.mode.can_select(name):       # e.g. the padlock of Matchpoint Roulette
+            self.mode.select_refused()
             return
         self.current = self.shown = name
         self.save_state()

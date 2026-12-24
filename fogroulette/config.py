@@ -292,6 +292,8 @@ def new_progress():
 
     Returns a new dict with these keys:
     - completed: set of completed character ids.
+    - wins: {character id: wins so far}, for gamemodes that need several wins to complete a
+      character (matchpoint.py); empty in the others.
     - current: the selected character, or None.
     - lost: how many lives have been lost.
     - run_start: when the current run began (seconds since 1970, see time.time()), or None
@@ -299,7 +301,7 @@ def new_progress():
       the finished runs in the Statistics (end_run in roulette.py).
     - run: the run shown now with its matches (saves.py), or None before the first.
     """
-    return {"completed": set(), "current": None, "lost": 0, "run_start": None, "run": None}
+    return {"completed": set(), "wins": {}, "current": None, "lost": 0, "run_start": None, "run": None}
 
 
 def progress_of(lst, mode):

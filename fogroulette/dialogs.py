@@ -9,12 +9,13 @@ What this file is responsible for
     * keeping dialogs in front: clicking the main window or using a Windows file chooser
       must never hide an open dialog behind the main window,
     * two ready-made dialogs: ask() (message box with OK / Cancel) and prompt_text() (asks
-      for a line of text), and dark pop-up menus (make_menu, popup_menu).
+      for a line of text), dark pop-up menus for right-clicks and small buttons (make_menu,
+      popup_menu), and the big menus of the drop-down buttons (open_dropdown).
 
 Main parts, in the order they appear
     center_window, pin_position (placement); make_modal (modality); ask (message box);
     reclaim_modal, on_main_focus, set_owner (keeping dialogs in front); run_modal (show and
-    wait); dialog_parent; prompt_text (text input); make_menu, popup_menu (menus).
+    wait); dialog_parent; prompt_text (text input); make_menu, popup_menu, open_dropdown (menus).
 
 How it connects
     DialogsMixin is one of the mixins of FogRoulette (app.py), so `self` is the main window.
@@ -41,7 +42,7 @@ import re
 import tkinter as tk
 import tkinter.font as tkfont
 from .theme import ACCENT, BG, BORDER, CARD, DIM, MUTED, TEXT, font, px
-from .widgets import RoundButton, user32
+from .widgets import DropDown, RoundButton, user32
 
 
 class DialogsMixin:
@@ -389,6 +390,14 @@ class DialogsMixin:
         if parent is None:
             self.last_menu = menu
         return menu
+
+    def open_dropdown(self, button, entries):
+        """Opens the menu of a drop-down button right below it, with rows as big as the button
+        (class DropDown in widgets.py, which explains entries). Only one is open at a time."""
+        old = getattr(self, "dropdown", None)
+        if old is not None:
+            old.close()
+        self.dropdown = DropDown(self, button, entries)
 
     def popup_menu(self, menu, x, y):
         """Shows a menu at the screen position (x, y), e.g. at the mouse after a right-click."""

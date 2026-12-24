@@ -451,23 +451,18 @@ class HistoryMixin:
     def open_history_filter_menu(self):
         """The list filter: "All Lists", then every list, then lists that were deleted but
         still have history. Pops up below the filter button."""
-        menu = self.make_menu()
-        menu.add_command(label="All Lists", command=lambda: self.set_history_filter(None))
-        menu.add_separator()
-        for lid in self.list_order:
-            menu.add_command(label=self.lists[lid]["name"],
-                             command=lambda l=lid: self.set_history_filter(l))
+        def entry(lid, name):
+            """The row of one list (lid None: all lists)."""
+            return (name, lambda: self.set_history_filter(lid), lid == self.history_filter, "")
         gone = []
         for e in self.history_games() + self.history_runs():
             if e.get("lid") not in self.lists and e.get("lid") not in gone:
                 gone.append(e.get("lid"))
+        entries = [entry(None, "All Lists"), None]
+        entries += [entry(lid, self.lists[lid]["name"]) for lid in self.list_order]
         if gone:
-            menu.add_separator()
-            for lid in gone:
-                menu.add_command(label=self.history_list_name(lid),
-                                 command=lambda l=lid: self.set_history_filter(l))
-        b = self.history_filter_button
-        self.popup_menu(menu, b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+            entries += [None] + [entry(lid, self.history_list_name(lid)) for lid in gone]
+        self.open_dropdown(self.history_filter_button, entries)
 
     def set_history_filter(self, lid):
         """Shows the history of list lid (None = all lists)."""

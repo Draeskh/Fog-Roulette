@@ -10,7 +10,7 @@ Tests:          run_tests.bat               .exe:  build_exe.bat  (makes dist\Fo
 WHAT THE APP DOES
 -----------------
 - Settings (top right) has seven tabs: Characters (resource locations, characters without
-  an image, lists), Gameplay (lives, completion progress, Undo bar on/off and its time),
+  an image, lists), Gameplay (the settings of every gamemode, Undo bar on/off and its time),
   Sound (main switch and volume, and four sound groups - Rolling, Results, Actions,
   Shortcuts - each with its own switch and volume, every sound with its own switch, a
   play button and "File..." to use a WAV file of yours instead), Statistics
@@ -34,8 +34,12 @@ WHAT THE APP DOES
   button on a character.
 - Gamemodes: the drop-down above the main portrait. A gamemode is a set of rules: the buttons
   and bars under the portrait, its own settings, progress, selected character and Statistics.
-  Lists and excluded characters are the same in every gamemode. So far there is one,
-  Roulette; the next points describe it.
+  Lists and excluded characters are the same in every gamemode. There are two:
+  Roulette, described in the next points, and Matchpoint Roulette.
+- Matchpoint Roulette: like Roulette, but a character needs several wins (3 by default) to be
+  completed. A small bar in the portrait and a badge on the cards show its wins. Options:
+  Losses Cost Wins (a loss takes a win; only at 0 wins a life), and Completion Required (the
+  padlock on the portrait: no reroll and no other character until this one has all its wins).
 - Roll / Reroll flips through the characters that are not completed yet and slows down
   until one is selected. After the game, press Won! or Lost! for the selected character.
 - Completion Progress (optional): Won! also ticks the character off (the button then reads
@@ -141,6 +145,7 @@ main window, and a method from one file can call any method from another one.
   The gamemodes (a class each; the main window is self.app there)
     roulette.py   Roulette: Won! / Lost!, completing characters, lives, resetting, its buttons
                   and bars, its pop-ups and finished runs
+    matchpoint.py Matchpoint Roulette: several wins complete a character (builds on roulette.py)
 
   Helpers without a window of their own
     version.py    the version number, the only place where it is written

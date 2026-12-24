@@ -57,6 +57,7 @@ from .sound import SoundFx
 from .widgets import DotsButton, FitFonts, PortraitView, RoundButton, Splash, TitleBar, UndoBar
 from . import theme
 from .gamemodes import ModesMixin
+from .matchpoint import Matchpoint
 from .roulette import Roulette
 from .window import WindowMixin
 from .state import StateMixin
@@ -75,7 +76,7 @@ from .characters import CharactersMixin
 # left to right, so a mixin method wins over a tk.Tk method with the same name.
 # Every gamemode, in the order of the drop-down; the first one is open at the first start. How to
 # add one is explained in gamemodes.py.
-GAMEMODES = [Roulette]
+GAMEMODES = [Roulette, Matchpoint]
 
 
 class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixin,
@@ -180,7 +181,7 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         # The smallest allowed size. min() keeps it within small screens; the 80 px leave room
         # for the taskbar and the title bar.
         self.minsize(min(px(1000), self.winfo_screenwidth()),
-                     min(px(652), self.winfo_screenheight() - 80))
+                     min(px(672), self.winfo_screenheight() - 80))
         self.configure(bg=BG)
 
         # A dark, thin scrollbar style for ttk.Scrollbar (used by the grid and other windows).
@@ -283,8 +284,8 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         self.modes = {cls.key: cls(self) for cls in GAMEMODES}
         self.mode = self.modes[GAMEMODES[0].key]
         self.mode_button = None             # the gamemode drop-down above the portrait
-        self.lives_toggle = self.lives_value = None        # the Lives card in Settings
-        self.completion_toggle = None                      # the Completion Progress card
+        # Their On/Off buttons and numbers in Settings: (gamemode key, attribute) -> widget
+        self.mode_widgets = {}
         self.headline = DEFAULT_HEADLINE    # setting: the title above the main portrait
         self.headline_label = self.headline_var = None
         self.used_backup = False            # the settings file was damaged and the backup was used
@@ -337,6 +338,7 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         self.glow_item = self.frame_item = self.hover_item = None
         self.hover_name = None
         self.settings_win = None
+        self.closing = False                # True once the main window is being destroyed
 
         self.frame_pref = True              # setting: custom window frame (applies on restart)
         self.frameless = True               # what this run actually uses
@@ -423,6 +425,7 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         self.set_stage(4)
         self.refresh_all()
         self.after_idle(self.draw_grid)
+        self.mode.opened()
         # Space and Enter do what the open gamemode says (Roulette: Roll and Won!), except while
         # typing in a text box (the search).
         self.bind("<space>", lambda e: None if isinstance(e.widget, tk.Entry) else self.mode.on_space())
@@ -802,6 +805,7 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         close the zip files, cancel all waiting after() timers, destroy the window, then wait
         briefly for the worker threads and run the garbage collector here on the main thread.
         """
+        self.closing = True
         # Keep our own reference: shutdown_pool sets self.thumb_pool to None, but the
         # threads are still needed at the end to wait for them.
         pool = self.thumb_pool

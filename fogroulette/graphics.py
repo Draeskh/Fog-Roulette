@@ -399,16 +399,17 @@ def trophy_img(size, color):
 
 @lru_cache(maxsize=32)
 def shortcut_img(kind, size, active, hover=False):
-    """Little round shortcut button on the portrait: a heart (lives) or a trophy (completion).
+    """Little round shortcut button on the portrait: a heart (lives), a padlock (Completion
+    Required, matchpoint.py) or a trophy (completion).
 
-    kind: "lives" for the heart, anything else for the trophy; size: diameter in pixels;
+    kind: "lives" for the heart, "required" for the padlock, anything else for the trophy; size: diameter in pixels;
     active: the feature is switched on (coloured); hover: the mouse is over the button
     (slightly lighter). Returns a PhotoImage. Used by the portrait in widgets.py.
     """
     big = size * SS
     layer = Image.new("RGBA", (big, big), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
-    accent = LIFE_RED if kind == "lives" else GOLD
+    accent = {"lives": LIFE_RED, "required": ACCENT2}.get(kind, GOLD)
     fill = mix(accent, SURFACE, 0.80) if active else (lighten(CARD, 0.06) if hover else CARD)
     edge = accent if active else (DIM if hover else BORDER)
     ink = accent if active else (MUTED if hover else DIM)
@@ -433,9 +434,41 @@ def shortcut_img(kind, size, active, hover=False):
             x, y = P(cx, 0.36)
             d.ellipse([x - r, y - r, x + r, y + r], fill=col)
         d.polygon([P(0.045, 0.43), P(0.955, 0.43), P(0.5, 0.93)], fill=col)
+    elif kind == "required":                                 # padlock: a ring, then the body
+        lw = max(SS, int(big * f * 0.12))
+        d.arc([*P(0.27, 0.06), *P(0.73, 0.64)], 180, 360, fill=col, width=lw)
+        for left, right in ((0.27, 0.39), (0.61, 0.73)):     # its two straight ends
+            d.rectangle([*P(left, 0.34), *P(right, 0.50)], fill=col)
+        d.rounded_rectangle([*P(0.16, 0.42), *P(0.84, 0.92)], radius=big * f * 0.10, fill=col)
     else:                                                    # trophy
         _draw_trophy(d, P, big * f, col)
     return ImageTk.PhotoImage(layer.resize((size, size), Image.LANCZOS))
+
+
+@lru_cache(maxsize=64)
+def wins_bar_img(w, h, wins, needed, c1, c2):
+    """The small wins bar on the portrait (matchpoint.py): a pill, filled from the left with a
+    gradient (c1 to c2) as far as `wins` of `needed`. Up to ten wins get a thin line between
+    them, so they can be counted.
+
+    w, h: size in screen pixels. The number on it is drawn by the portrait (widgets.py).
+    Returns a PhotoImage. Main thread only.
+    """
+    big_w, big_h = w * SS, h * SS
+    layer = Image.new("RGBA", (big_w, big_h), rgb(PLATE) + (255,))
+    fill = round(big_w * min(wins, needed) / max(needed, 1))
+    if fill > 0:
+        # The gradient spans the whole bar, so its colours do not move when it fills up.
+        layer.paste(gradient_strip(big_w, big_h, c1, c2).crop((0, 0, fill, big_h)), (0, 0))
+    if needed <= 10:
+        d = ImageDraw.Draw(layer)
+        for i in range(1, needed):
+            x = round(big_w * i / needed)
+            d.line([x, 0, x, big_h], fill=rgb(SURFACE) + (255,), width=SS)
+    d = ImageDraw.Draw(layer)
+    d.rounded_rectangle([0, 0, big_w - 1, big_h - 1], radius=big_h // 2, outline=rgb(BORDER) + (255,), width=SS)
+    layer.putalpha(_mask(w, h, h // 2))
+    return ImageTk.PhotoImage(layer.resize((w, h), Image.LANCZOS))
 
 
 def panel_metrics(h):
