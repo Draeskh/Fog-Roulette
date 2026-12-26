@@ -74,6 +74,7 @@ from .config import (APP_DIR, BACKUP_MARKER, BACKUP_STATE, BACKUP_VERSION, BEFOR
 from .theme import GOLD, HEADLINE_MAX, MUTED
 from .graphics import ICON_PRESETS
 from . import theme
+from .animations import CHOICES
 from .sound import SOUND_EVENTS
 
 
@@ -269,6 +270,9 @@ class StateMixin:
                 self.undo_seconds = max(2, min(20, int(data.get("undo_seconds", 6))))
             except (TypeError, ValueError):
                 self.undo_seconds = 6
+            for moment, (choices, default) in CHOICES.items():      # select_animation ...
+                key = data.get(f"{moment}_animation")
+                setattr(self, f"{moment}_animation", key if key in [k for k, _ in choices] else default)
             # Sound groups and muted sounds (sound.py); unknown names are ignored.
             groups = data.get("sound_groups")
             for g, cfg in (groups.items() if isinstance(groups, dict) else ()):
@@ -349,6 +353,9 @@ class StateMixin:
                 "tags_doublets": self.tags_doublets,
                 "undo_enabled": self.undo_enabled,
                 "undo_seconds": self.undo_seconds,
+                "select_animation": self.select_animation,      # keys of animations.py
+                "complete_animation": self.complete_animation,
+                "lost_animation": self.lost_animation,
                 "tags_always": self.tags_always,
                 "tags_numbers": self.tags_numbers,
                 "sort_by": self.sort_by, "sort_reverse": self.sort_reverse,   # the grid's order

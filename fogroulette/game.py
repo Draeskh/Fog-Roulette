@@ -9,7 +9,8 @@ What Won!, Lost! and the other buttons do belongs to the open gamemode, self.mod
 
 Main parts, in order:
 1. Rolling: start_roll() picks the winner first, then roll_tick() flips through a series
-   of characters, slowing down, and finish_roll() lands on the winner.
+   of characters, slowing down, and finish_roll() lands on the winner. animate() plays the
+   animation for a selected or completed character that is chosen in Settings.
 2. The Undo bar: offer_undo shows it after Won!, Exclude (lists.py) and Lost!, undo_last runs
    the offered step backwards (the Undo button or Ctrl+Z), hide_undo removes it.
 
@@ -24,7 +25,8 @@ Important ideas:
 """
 import random
 import tkinter as tk
-from .theme import ACCENT, ACCENT2, GOLD, hue_colors, px
+from .animations import CONFETTI_SECONDS, QUICK
+from .theme import hue_colors, px
 
 
 class GameMixin:
@@ -107,7 +109,7 @@ class GameMixin:
         """Ends a roll on the character name: selects it, saves, and celebrates.
 
         Called by roll_tick after the last step (or directly by start_roll when only one
-        character was left). Plays the "land" sound and shoots confetti from the portrait.
+        character was left). Plays the "land" sound and the chosen animation.
         """
         self.rolling = False
         self.current = self.shown = name
@@ -118,7 +120,22 @@ class GameMixin:
         self.refresh_all(redraw_grid=False)
         self.set_highlight(name)
         self.sound.play("roll_result")
-        self.portrait.burst([ACCENT, ACCENT2, GOLD, "#ffffff", "#ff5fa2"])
+        self.animate("select")
+
+    def animate(self, moment, quick=False):
+        """Plays the animation the user chose in Settings > Appearance > Animations on the
+        portrait. moment: "select" (a roll ended or a card was clicked), "complete" or "lost".
+        quick: the short version for a click. Returns its length in seconds (0 = no animation).
+
+        "Confetti (Legacy)" is as it was in earlier versions: none after a click on a card.
+        """
+        key = getattr(self, f"{moment}_animation")
+        if key == "off" or (key == "confetti" and quick):
+            return 0
+        if key == "confetti":
+            self.portrait.burst(moment)
+            return CONFETTI_SECONDS
+        return self.portrait.animate(key, QUICK if quick else 1.0)
 
     # ---------- The Undo bar (after Won!, Lost! and Exclude) ----------
     def offer_undo(self, text, action):

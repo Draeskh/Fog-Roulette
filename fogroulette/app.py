@@ -56,6 +56,7 @@ from .images import ImageStore
 from .sound import SoundFx
 from .widgets import DotsButton, FitFonts, PortraitView, RoundButton, Splash, TitleBar, UndoBar
 from . import theme
+from .animations import CHOICES
 from .gamemodes import ModesMixin
 from .matchpoint import Matchpoint
 from .roulette import Roulette
@@ -365,6 +366,10 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         # and the timer that hides it again.
         self.undo_bar, self.undo_action, self.undo_job = None, None, None
         # settings (Gameplay > Undo): the bar on/off and how many seconds it stays
+        # The animations of the portrait (keys of animations.py), chosen in Settings
+        self.select_animation = CHOICES["select"][1]
+        self.complete_animation = CHOICES["complete"][1]
+        self.lost_animation = CHOICES["lost"][1]
         self.undo_enabled, self.undo_seconds = True, 6
         self.undo_toggle = self.undo_label = self.undo_slider = None    # their Settings widgets
         self.sound_group_widgets = {}       # the Sound tab's group cards (settings.py)

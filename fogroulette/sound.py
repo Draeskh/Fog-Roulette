@@ -10,8 +10,8 @@ Main parts, in the order they appear
     1. Building blocks: _env (volume curve), _bell (FM bell tone), _sweep (pitch glide),
        _whoosh (filtered noise), _clack (metal on metal), _mix_into (adds one sound into another) and _stereo_room
        (turns mono into stereo with a short room echo).
-    2. One recipe per effect: _tick, _land, _complete, _partial, _exclude, _reset, _lives_on,
-       _lives_off, _trophy_on, _trophy_off, _lock_on, _lock_off, _locked, _gamemode, _lost,
+    2. One recipe per effect: _tick, _land, _select, _complete, _partial, _exclude, _reset, _lives_on,
+       _lives_off, _trophy_on, _trophy_off, _lock_on, _lock_off, _cost_on, _cost_off, _locked, _gamemode, _lost,
        _all_done, _game_over, _restore, _undo.
        Each returns a list of samples.
     3. SOUND_GROUPS and SOUND_EVENTS: the sounds as the user sees them in Settings - named
@@ -251,6 +251,14 @@ def _complete():
     return out
 
 
+def _select():
+    """A card was clicked: a very short, quiet glassy tap with a hint of air."""
+    out = [0.0] * int(0.2 * SR)
+    _mix_into(out, _bell(1174.66, 0.18, index=0.7, idx_decay=24.0, decay=24.0), 0.0, 0.6)     # D6
+    _mix_into(out, _whoosh(0.12, 5000, 1500, 26.0, 0.01, 18), 0.0, 0.6)
+    return out
+
+
 def _partial():
     """A win that does not complete the character yet: only the first note of _complete (G5),
     softer and shorter, with a light pop. The second note comes with the win that completes it."""
@@ -338,6 +346,24 @@ def _lock_off():
     return out
 
 
+def _cost_on():
+    """Losses Cost Wins switched on: a low drum tap and two notes that step down - now there is
+    something to lose."""
+    out = [0.0] * int(0.6 * SR)
+    _mix_into(out, _sweep(150, 70, 0.16, 20.0, attack=0.002), 0.0, 0.8)
+    _mix_into(out, _bell(523.25, 0.3, index=1.4, idx_decay=12.0, decay=11.0), 0.0, 0.6)      # C5
+    _mix_into(out, _bell(392.0, 0.45, index=1.4, idx_decay=10.0, decay=8.0), 0.11, 0.75)     # G4
+    return out
+
+
+def _cost_off():
+    """Losses Cost Wins switched off: the same two notes upwards, softer and without the drum."""
+    out = [0.0] * int(0.55 * SR)
+    _mix_into(out, _bell(392.0, 0.25, index=0.9, idx_decay=12.0, decay=12.0), 0.0, 0.55)     # G4
+    _mix_into(out, _bell(523.25, 0.4, index=0.9, idx_decay=10.0, decay=9.0), 0.1, 0.65)      # C5
+    return out
+
+
 def _locked():
     """A click the padlock does not allow: two quick, dull rattles, like tugging at a lock."""
     out = [0.0] * int(0.24 * SR)
@@ -421,6 +447,7 @@ SOUND_EVENTS = {
     "lost": ("results", "Lost!", "lost"),
     "all_done": ("results", "Congratulations", "all_done"),
     "game_lost": ("results", "Game Lost", "game_over"),
+    "select": ("actions", "Select Character", "select"),      # a click on a card
     "exclude": ("actions", "Exclude", "exclude"),
     "restore": ("actions", "Restore", "restore"),
     "reset": ("actions", "Reset", "reset"),
@@ -431,6 +458,8 @@ SOUND_EVENTS = {
     "trophy_off": ("shortcuts", "Completion Off", "trophy_off"),
     "lock_on": ("shortcuts", "Padlock On", "lock_on"),
     "lock_off": ("shortcuts", "Padlock Off", "lock_off"),
+    "cost_on": ("shortcuts", "Losses Cost Wins On", "cost_on"),
+    "cost_off": ("shortcuts", "Losses Cost Wins Off", "cost_off"),
     "locked": ("actions", "Character Locked", "locked"),
     "gamemode": ("actions", "Switch Gamemode", "gamemode"),
 }
@@ -515,6 +544,7 @@ class SoundFx:
         "land": (_land, 0.4, 0.22, 0.9),
         "complete": (_complete, 0.3, 0.2, 0.85),
         "partial": (_partial, 0.2, 0.15, 0.65),
+        "select": (_select, 0.0, 0.0, 0.45),
         "exclude": (_exclude, 0.0, 0.0, 0.8),
         "reset": (_reset, 0.3, 0.2, 0.8),
         "lives_on": (_lives_on, 0.3, 0.2, 0.85),
@@ -523,6 +553,8 @@ class SoundFx:
         "trophy_off": (_trophy_off, 0.2, 0.15, 0.7),
         "lock_on": (_lock_on, 0.15, 0.12, 0.8),
         "lock_off": (_lock_off, 0.15, 0.12, 0.75),
+        "cost_on": (_cost_on, 0.25, 0.15, 0.75),
+        "cost_off": (_cost_off, 0.25, 0.15, 0.65),
         "locked": (_locked, 0.0, 0.0, 0.7),
         "gamemode": (_gamemode, 0.3, 0.2, 0.75),
         "lost": (_lost, 0.3, 0.2, 0.85),

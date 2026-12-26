@@ -15,7 +15,7 @@ WHAT THE APP DOES
   Shortcuts - each with its own switch and volume, every sound with its own switch, a
   play button and "File..." to use a WAV file of yours instead), Statistics
   (Match History on/off, Rolling History),
-  Appearance (headline, font, location tags, window size and frame, app icon), Data
+  Appearance (headline, animations, font, location tags, window size and frame, app icon), Data
   (Backup & Restore, Problem Log) and About (version, credits).
 - Only one copy of the app runs at a time; starting it again brings the open window forward.
 - The text uses Roboto Bold by default (bundled in fogroulette\fonts, nothing to install);
@@ -38,7 +38,7 @@ WHAT THE APP DOES
   Roulette, described in the next points, and Matchpoint Roulette.
 - Matchpoint Roulette: like Roulette, but a character needs several wins (3 by default) to be
   completed. A small bar in the portrait and a badge on the cards show its wins. Options:
-  Losses Cost Wins (a loss takes a win; only at 0 wins a life), and Completion Required (the
+  Losses Cost Wins (the "-1" on the portrait: a loss takes a win; only at 0 wins a life), and Completion Required (the
   padlock on the portrait: no reroll and no other character until this one has all its wins).
 - Roll / Reroll flips through the characters that are not completed yet and slows down
   until one is selected. After the game, press Won! or Lost! for the selected character.
@@ -75,6 +75,10 @@ WHAT THE APP DOES
 - The version number is at the bottom right; Settings > About shows it, who made the app and
   the license (EUPL).
   It goes up with every change (fogroulette\version.py).
+- Animations: the big portrait plays one after a roll (Shockwave by default), a quick version of it
+  after a click on a card, another one when a character is completed (Embers), and one
+  after Lost! (Hit; not when the loss only took a win in Matchpoint Roulette). Settings >
+  Appearance > Animations offers more, the confetti of earlier versions, and Off.
 - Lists: switch the list above the grid; each list has its own excluded characters, and its own
   progress and lives in every gamemode.
 - Keyboard: Space = Roll / Reroll, Enter = Won! (the gamemode decides), Ctrl+Z = Undo (while the Undo bar is
@@ -152,6 +156,7 @@ main window, and a method from one file can call any method from another one.
     config.py     where files live, the problem log, safe file writing, basic constants
     theme.py      colours and sizes, the screen scale (px / font for sharp high-DPI screens),
                   the app font (Roboto Bold by default; the font files are in fonts\)
+    animations.py the animations of the portrait: selected, completed, match lost
     graphics.py   every picture of the interface (rounded cards, frames, icons, symbols),
                   drawn with Pillow
     images.py     the character images: name format, zips, the preview cache, grid pictures

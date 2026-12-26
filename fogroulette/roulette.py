@@ -42,7 +42,7 @@ import time
 import tkinter as tk
 from .config import HISTORY_MAX
 from .gamemodes import Gamemode
-from .theme import BG, GOLD, GREEN, GREEN_DARK, px
+from .theme import BG, px
 from .widgets import LivesPanel, RoundButton, StatsPanel
 
 
@@ -245,7 +245,7 @@ class Roulette(Gamemode):
         on a card. It always writes a win into the history (when the history is on). With
         Completion Progress on it also marks the character as completed, and when this was
         the last open character the run is won and the Congratulations pop-up appears a
-        little later. Saves, redraws, plays the "complete" sound with green confetti and
+        little later. Saves, redraws, plays the "complete" sound and the animation, and
         offers Undo.
         """
         name = self.current
@@ -266,17 +266,18 @@ class Roulette(Gamemode):
         self.app.save_state()
         self.app.refresh_all()
         self.app.sound.play(self.win_sound(name))
-        self.celebrate(name)
+        seconds = self.celebrate(name)
         self.app.offer_undo(f"Won with {self.app.shown_name(name)}{self.win_note(name)}",
                         lambda: self.undo_win(lid, name, entry))
         if won_all:
             # Remember which list this was: by the time the pop-up is due, the user may
-            # have switched to another list. The 900 ms let the confetti play first.
-            self.app.after(900, lambda: self.show_all_done(lid))
+            # have switched to another list. The animation plays first.
+            self.app.after(max(900, round(seconds * 1000)), lambda: self.show_all_done(lid))
 
     def celebrate(self, name):
-        """What the portrait shows after a win: green confetti."""
-        self.app.portrait.burst([GREEN, GREEN_DARK, "#a7f3d0", GOLD, "#ffffff"])
+        """What the portrait shows after a win: the animation for a completed character. Returns
+        its length in seconds."""
+        return self.app.animate("complete")
 
     def win_sound(self, name):
         """The sound of a win that was just counted: "won", or "partial_win" in a gamemode where
@@ -350,12 +351,17 @@ class Roulette(Gamemode):
         self.app.save_state()
         self.app.refresh_all() if took_win else self.app.update_buttons()
         self.app.sound.play("lost")
+        seconds = 0
+        if took_win:
+            self.app.portrait.wins_changed(-1)          # the win drains out of the wins bar
+        else:
+            seconds = self.app.animate("lost")
         self.app.offer_undo(f"Lost with {self.app.shown_name(name)}",
                         lambda: self.undo_lost(lid, entry, took_life, match, took_win and name))
         if took_life and self.lives_left() == 0:
-            # Remember the list (it may change before the pop-up). The 350 ms let the sound
-            # and the counter update be seen before the pop-up covers the window.
-            self.app.after(350, lambda: self.show_game_lost(lid))
+            # Remember the list (it may change before the pop-up). The sound, the
+            # counter and the animation come first, before the pop-up covers the window.
+            self.app.after(max(350, round(seconds * 1000)), lambda: self.show_game_lost(lid))
 
     def loss_takes_win(self, name):
         """Does a loss with character name take one of its wins instead of a life? Never in
@@ -406,6 +412,7 @@ class Roulette(Gamemode):
             self.forget_run(lid, "lost")     # a "lost" run in the history is taken back
         if win_of and prog is not None:
             self.count_win(prog, win_of)
+        self.app.portrait.player.stop()      # (the animation of the loss, if it still runs)
         self.app.save_state()
         self.app.refresh_all() if win_of else self.app.update_buttons()
 
@@ -602,7 +609,7 @@ class Roulette(Gamemode):
 
         Called by a double-click on a grid card and by "Won!" / "Undo Won" in the card's
         right-click menu. It uses the same method as the button (complete_action),
-        so both ways behave exactly alike: the history entry, the sound, the confetti and the
+        so both ways behave exactly alike: the history entry, the sound, the animation and the
         Congratulations pop-up after the last character.
         """
         if self.app.rolling or name not in self.app.characters or not self.can_select(name):

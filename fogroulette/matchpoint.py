@@ -11,7 +11,7 @@ written here works as described there. The object is app.modes["matchpoint"].
 
 ITS OPTIONS (Settings > Gameplay)
 - Wins Needed: 1 to 99, for all lists.
-- Losses Cost Wins: Lost! takes one win away from the character. Only at 0 wins it costs a
+- Losses Cost Wins (also the "-1" on the portrait): Lost! takes one win away from the character. Only at 0 wins it costs a
   life, if Lives are on. While the option is off, Lost! works as in Roulette.
 - Completion Required (also the padlock on the portrait): no reroll and no other character
   until the selected one has all its wins. Before the first match of a run you can still
@@ -78,7 +78,7 @@ class Matchpoint(Roulette):
                      "enough wins are completed when you close Settings."},
             {"title": "Losses Cost Wins", "switch": ("losses_cost_wins", self.set_losses_cost_wins),
              "text": "Lost! takes one win away from the character. At 0 wins, it costs a life "
-                     "instead, if Lives are on."},
+                     "instead, if Lives are on. (Shortcut: the \u22121 on the portrait.)"},
             {"title": "Completion Required", "switch": ("completion_required", self.set_completion_required),
              "text": "You can only reroll or select another character when the current one has all "
                      "its wins. Before the first match you can still click a card to choose who to "
@@ -100,10 +100,11 @@ class Matchpoint(Roulette):
             self.app.update_mode_cards()
 
     def set_losses_cost_wins(self, on):
-        """Switches Losses Cost Wins on or off."""
+        """Switches Losses Cost Wins on or off (Settings or the "-1" shortcut)."""
         self.losses_cost_wins = bool(on)
         self.app.save_state()
         self.app.update_mode_cards()
+        self.app.portrait.redraw()
 
     def set_completion_required(self, on):
         """Switches Completion Required on or off (Settings or the padlock)."""
@@ -153,14 +154,19 @@ class Matchpoint(Roulette):
         self.app.portrait.flash_shortcut("required")
 
     def shortcuts(self):
-        """The trophy and the heart as in Roulette, and the padlock to their left."""
-        return super().shortcuts() + [("required", self.completion_required)]
+        """The trophy and the heart as in Roulette; above them the padlock and the "-1"."""
+        return super().shortcuts() + [("required", self.completion_required), ("cost", self.losses_cost_wins)]
 
     def toggle_shortcut(self, kind):
-        """A click on the padlock, or on the heart or trophy (roulette.py)."""
-        if kind != "required":
+        """A click on the padlock or the "-1", or on the heart or trophy (roulette.py)."""
+        if kind not in ("required", "cost"):
             super().toggle_shortcut(kind)
-        elif not self.app.rolling:
+        elif self.app.rolling:
+            return
+        elif kind == "cost":
+            self.set_losses_cost_wins(not self.losses_cost_wins)
+            self.app.sound.play("cost_on" if self.losses_cost_wins else "cost_off")
+        else:
             self.set_completion_required(not self.completion_required)
             self.app.sound.play("lock_on" if self.completion_required else "lock_off")
 
@@ -234,11 +240,11 @@ class Matchpoint(Roulette):
         return "won" if self.is_done(name) else "partial_win"
 
     def celebrate(self, name):
-        """Confetti only for a completed character; a partial win moves the wins bar."""
+        """The big animation only for a completed character; a partial win moves the wins bar."""
         if self.is_done(name):
-            super().celebrate(name)
-        else:
-            self.app.portrait.partial_win()
+            return super().celebrate(name)
+        self.app.portrait.wins_changed(+1)
+        return 0
 
     def win_note(self, name):
         """The Undo bar after a win: "Won with The Trapper (2 of 3)"."""

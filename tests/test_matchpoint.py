@@ -167,12 +167,12 @@ class Matchpoint(unittest.TestCase):
         app.mode.mark_completed()
         self.assertEqual(played[-1], "won", "in Roulette one win completes the character")
 
-    def test_confetti_only_when_completed(self):
+    def test_big_animation_only_when_completed(self):
         app, view = self.app, self.app.portrait
         h.select(app, self.alpha)
         self.mode.mark_completed()
-        self.assertEqual(view.find_withtag("confetti"), ())
         self.assertIsNotNone(view.win_anim)
+        self.assertFalse(view.player.running)
         texts = [view.itemcget(i, "text") for i in view.find_withtag("winsbar") if view.type(i) == "text"]
         self.assertEqual(sorted(texts), ["+1", "1 / 3  Wins"])
         app.undo_last()                                      # in the middle of the animation
@@ -183,7 +183,44 @@ class Matchpoint(unittest.TestCase):
         self.assertEqual(texts, ["1 / 3  Wins"], "nothing is left of it")
         self.mode.mark_completed()
         self.mode.mark_completed()
-        self.assertTrue(view.find_withtag("confetti"))
+        self.assertEqual(view.player.key, "embers")
+
+    def test_shortcut_for_losses_cost_wins(self):
+        app, mode, view, played = self.app, self.mode, self.app.portrait, []
+        app.sound.play = lambda event, *_a, **_k: played.append(event)
+        view.redraw()
+        x0, y0, x1, y1 = view.short_rects["cost"]
+        view.on_click(type("Event", (), {"x": (x0 + x1) // 2, "y": (y0 + y1) // 2})())
+        self.assertTrue(mode.losses_cost_wins)
+        self.assertIn(("cost", True), mode.shortcuts())
+        mode.toggle_shortcut("cost")
+        self.assertFalse(mode.losses_cost_wins)
+        self.assertEqual(played, ["cost_on", "cost_off"])
+        rects = list(view.short_rects.values())
+        self.assertEqual((len(rects), len({r[1] for r in rects})), (4, 2), "two rows of two")
+        bar = view.bbox("winsbar")
+        self.assertFalse(any(r[0] < bar[2] for r in rects), "none of them touches the wins bar")
+        app.switch_mode("roulette")
+        self.assertEqual(list(app.mode.shortcuts())[1][0], "lives")
+        self.assertNotIn("cost", view.short_rects)
+
+    def test_a_lost_win_drains_from_the_bar(self):
+        app, view = self.app, self.app.portrait
+
+        def signs():
+            """The texts next to and on the wins bar."""
+            return sorted(view.itemcget(i, "text") for i in view.find_withtag("winsbar") if view.type(i) == "text")
+        self.mode.set_losses_cost_wins(True)
+        self.win(self.alpha, 2)
+        h.wait_until(app, lambda: view.win_anim is None, 3)
+        self.lose(self.alpha)
+        self.assertEqual(signs(), ["1 / 3  Wins", "\u22121"])
+        h.wait_until(app, lambda: view.win_anim is None, 3)
+        self.assertEqual(signs(), ["1 / 3  Wins"])
+        self.lose(self.alpha, 2)                             # the last win, then a loss at 0 wins
+        h.wait_until(app, lambda: view.win_anim is None, 3)
+        self.lose(self.alpha)
+        self.assertIsNone(view.win_anim, "no win was taken")
 
     def test_trophy_only_switches_the_big_bar_off(self):
         app, mode = self.app, self.mode

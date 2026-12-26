@@ -1129,6 +1129,8 @@ class GridMixin:
         self.save_state()
         self.refresh_all(redraw_grid=False)      # the cards themselves did not change
         self.set_highlight(name)
+        self.sound.play("select")
+        self.animate("select", quick=True)
 
     def on_grid_double_click(self, event):
         """Double click on a card: Won! for it, or take the win back (toggle_completed).

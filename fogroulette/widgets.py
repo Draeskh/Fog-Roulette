@@ -50,7 +50,6 @@ IMPORTANT IDEAS FOR NEWCOMERS
   number Windows uses to identify a window.
 """
 import math
-import random
 import time
 import tkinter as tk
 import tkinter.font as tkfont
@@ -58,6 +57,7 @@ from tkinter import ttk
 from PIL import Image, ImageDraw, ImageTk
 from .theme import ACCENT, ACCENT2, BG, BORDER, CARD, DIM, DISABLED_BG, DISABLED_FG, GOLD, GREEN, GREEN_DARK, HEAD_COLOR, LIFE_DARK, LIFE_RED, LIFE_ROSE, MUTED, OFF_BAR_A, OFF_BAR_B, PANEL_HEIGHT, SURFACE, TEXT, darken, font, lighten, mix, px, rgb
 from .graphics import _mask, alt_button_img, caption_glyph, frame_img, glow_img, gradient_rounded, gradient_strip, heart_img, knob_img, nameplate_img, panel_metrics, rounded_img, shortcut_img, trophy_img, wins_bar_img
+from .animations import Player, Stage, confetti
 from . import theme
 
 
@@ -526,7 +526,7 @@ class DropDown(tk.Frame):
 
     Used by the gamemode and list buttons and the list filter of the Statistics window, through
     open_dropdown (dialogs.py). It is not a window of its own but a frame that lies on top of
-    the button's window, just below the button.
+    the button's window, just below the button (above it when there is more room).
 
     entries: a list of (label, command, checked, note): note is a short text at the right end
     (or ""); None instead of a tuple is a dividing line.
@@ -553,8 +553,11 @@ class DropDown(tk.Frame):
         self.total = y
         gap = px(4)
         below = top.winfo_rooty() + top.winfo_height() - (button.winfo_rooty() + button.h + gap) - px(12)
-        # At least one row, at most what fits in the window below the button.
-        self.view = max(self.row_h, min(self.total, below - 2 * self.pad))
+        above = button.winfo_rooty() - top.winfo_rooty() - gap - px(12)
+        # It opens upwards only when it does not fit below and there is more room above.
+        up = below - 2 * self.pad < self.total and above > below
+        # At least one row, at most what fits in the window there.
+        self.view = max(self.row_h, min(self.total, (above if up else below) - 2 * self.pad))
         # The rounded panel, and on it the canvas with the rows (only the rows scroll).
         self.panel = tk.Canvas(self, bg=BG, highlightthickness=0, bd=0)
         self.panel.pack(fill="both", expand=True)
@@ -572,8 +575,8 @@ class DropDown(tk.Frame):
         room = self.scrollbar.winfo_reqwidth() + px(3) if self.scrollbar else 0
         self.canvas.place(x=self.pad, y=self.pad, relwidth=1, width=-2 * self.pad - room,
                           height=self.view)
-        self.place(in_=button, x=0, rely=1, y=gap, relwidth=1, height=self.view + 2 * self.pad,
-                   bordermode="outside")
+        self.place(in_=button, x=0, rely=0 if up else 1, y=-gap if up else gap, relwidth=1,
+                   anchor="sw" if up else "nw", height=self.view + 2 * self.pad, bordermode="outside")
         tk.Misc.lift(self)
         app.register_scroll(self.canvas)
         self.panel.bind("<Configure>", lambda e: self.draw_panel(e.width, e.height))
@@ -974,7 +977,7 @@ class StatsPanel(tk.Canvas):
         self._bar_refs = refs
 
 
-PARTIAL_WIN_SECONDS = 0.7     # how long the wins bar moves after a partial win
+WINS_BAR_SECONDS = 0.7     # how long the wins bar moves after a win or a lost win
 
 
 class PortraitView(tk.Canvas):
@@ -985,7 +988,8 @@ class PortraitView(tk.Canvas):
     character has alternate pictures) and two small shortcut buttons (lower right) of
     the open gamemode (Roulette: lives and completion tracking on or off). Gamemodes that count
     wins get a small bar with them under the chip (wins_bar in gamemodes.py). Also
-    plays the confetti (burst) and the short animation of the wins bar (partial_win).
+    plays the animations for a selected or completed character (animate, animations.py), the
+    confetti of earlier versions (burst) and the short animation of the wins bar (wins_changed).
     grid.show_character calls show(); everything is drawn in redraw().
     """
     # How many sized pictures the card keeps (self.sized_images). 80: one roll shows up to
@@ -1008,7 +1012,12 @@ class PortraitView(tk.Canvas):
         self.short_rects = {}                      # "lives" / "completion" shortcut buttons
         self.short_hover = None                    # the shortcut under the mouse, or None
         self.bar_at, self.bar_img = (0, 0), None   # centre and picture of the wins bar
-        self.win_anim = None                       # partial win: (start time, character, wins)
+        # The animations for a selected or completed character (animations.py). They lie above
+        # the pictures with the tag "base" and below the name plate and the buttons.
+        self.player = Player(self, restack=lambda: self.tag_raise("anim", "base"))
+        self.parts = None                          # the pictures of the portrait (see redraw)
+        self.anim_for = None                       # what the running animation shows (look)
+        self.win_anim = None                       # wins bar: (start time, character, wins, +1 or -1)
         self.bind("<Configure>", lambda e: self.redraw())
         self.bind("<Button-1>", self.on_click)
         self.bind("<Motion>", self.on_motion)
@@ -1029,7 +1038,7 @@ class PortraitView(tk.Canvas):
         return bool(r and r[0] <= x <= r[2] and r[1] <= y <= r[3])
 
     def over_short(self, x, y):
-        """The shortcut button at (x, y): "lives", "completion", "required" or None."""
+        """The shortcut button at (x, y): "lives", "completion", "required", "cost" or None."""
         for kind, r in self.short_rects.items():
             if r[0] <= x <= r[2] and r[1] <= y <= r[3]:
                 return kind
@@ -1088,10 +1097,12 @@ class PortraitView(tk.Canvas):
         self.alt_rect = None
         self.short_rects = {}
 
-        def add(img, x, y, anchor="center"):
+        def add(img, x, y, anchor="center", tags="ui"):
             """Puts a picture on the canvas (tagged "ui") and keeps it alive in self.refs."""
             self.refs.append(img)
-            self.create_image(x, y, image=img, anchor=anchor, tags="ui")
+            self.create_image(x, y, image=img, anchor=anchor, tags=tags)
+            return img
+        base = ("ui", "base")                      # what an animation covers
 
         own = {}                                   # pictures that depend on the window size
 
@@ -1108,20 +1119,23 @@ class PortraitView(tk.Canvas):
             own[key] = img
             return img
 
-        add(sized(rounded_img, w, h, px(24), SURFACE, BORDER, 1), 0, 0, "nw")   # the card
+        card = add(sized(rounded_img, w, h, px(24), SURFACE, BORDER, 1), 0, 0, "nw", base)
         size, cx, top = self.geometry_for(w, h)
         cy = top + size // 2
         outer = size + px(8)                       # picture frame: ring + dark mat + picture
         ow, gap = px(4), px(5)                     # ring width, mat width
         inner = max(outer - 2 * (ow + gap), px(20))   # the picture inside the frame
+        glow = None
         if self.mode != "empty":
             glow, _ = sized(glow_img, outer, outer, px(24), self.colors[0], px(28))
-            add(glow, cx, cy)
-        add(sized(frame_img, outer, px(24), ow, gap, *self.colors), cx, cy)
+            add(glow, cx, cy, tags=base)
+        frame = add(sized(frame_img, outer, px(24), ow, gap, *self.colors), cx, cy, tags=base)
         if self.name:
             # From the window's own small cache of portrait pictures (grid.get_tile)
-            add(self.app.get_tile(self.name, inner), cx, cy)
+            tile = add(self.app.get_tile(self.name, inner), cx, cy, tags=base)
+            self.parts = (card, glow, frame, tile, cx, cy, ow)
         else:
+            self.parts = None
             add(sized(rounded_img, inner, inner, px(15), CARD), cx, cy)
             # A negative font size means pixels instead of points: the "?" is 45 % of the
             # picture size
@@ -1176,9 +1190,14 @@ class PortraitView(tk.Canvas):
             self.bar_at = (cx, cyy + px(34))
             self.draw_wins_bar(wins)
         # The gamemode's shortcut buttons: 30 px, 14 px from the lower-right corner, 8 px apart,
-        # drawn from right to left (Roulette: the trophy on the right, the heart to its left)
+        # drawn from right to left (Roulette: the trophy on the right, the heart to its left).
+        # More than three would reach into the wins bar: then there are two in each row.
+        shortcuts = self.app.mode.shortcuts()
+        in_row = 3 if len(shortcuts) <= 3 else 2
         ss, sx, sy = px(30), w - px(14) - px(30), h - px(14) - px(30)     # shortcuts, lower right
-        for kind, on in self.app.mode.shortcuts():
+        for i, (kind, on) in enumerate(shortcuts):
+            if i and i % in_row == 0:              # the next row, above
+                sx, sy = w - px(14) - ss, sy - ss - px(8)
             self.short_rects[kind] = (sx, sy, sx + ss, sy + ss)
             add(shortcut_img(kind, ss, bool(on), self.short_hover == kind), sx, sy, "nw")
             sx -= ss + px(8)
@@ -1190,7 +1209,41 @@ class PortraitView(tk.Canvas):
             self.sized_images[key] = img
         while len(self.sized_images) > self.SIZED_MAX:
             self.sized_images.pop(next(iter(self.sized_images)))
+        if self.player.running:                    # it goes on if the portrait is still the same
+            if self.anim_for == self.look():
+                self.tag_raise("anim", "base")
+            else:
+                self.player.stop()
         self.tag_raise("confetti")                 # flying confetti stays on top of the card
+
+    def look(self):
+        """Everything that changes how the framed portrait looks."""
+        return (self.name, self.mode, self.colors, self.winfo_width(), self.winfo_height(),
+                self.app.style_of(self.name) if self.name else None)
+
+    def animate(self, key, speed=1.0):
+        """Plays an animation of animations.py on the portrait. key: see EFFECTS there; speed 2 =
+        twice as fast. Returns its length in seconds (0 when there is no portrait)."""
+        if not self.parts:
+            return 0
+        card, glow, frame, tile, cx, cy, ow = self.parts
+        size = frame.width()
+        # The part of the card around the portrait, not quite up to the card's border.
+        room = size // 2 + px(80)
+        x0, y0 = max(2, cx - room), max(2, cy - room)
+        x1, y1 = min(card.width() - 2, cx + room), min(card.height() - 2, cy + room)
+        # getimage turns the pictures on the canvas back into Pillow images.
+        back = Image.new("RGBA", (x1 - x0, y1 - y0), rgb(BG) + (255,))
+        back.alpha_composite(ImageTk.getimage(card).crop((x0, y0, x1, y1)))
+        if glow is not None:
+            left, top = cx - glow.width() // 2, cy - glow.height() // 2
+            back.alpha_composite(ImageTk.getimage(glow).crop((x0 - left, y0 - top, x1 - left, y1 - top)))
+        framed = ImageTk.getimage(frame)
+        n = tile.width()
+        framed.alpha_composite(ImageTk.getimage(tile), ((size - n) // 2, (size - n) // 2))
+        stage = Stage(back.convert("RGB"), framed, cx - x0, cy - y0, px(24), ow)
+        self.anim_for = self.look()
+        return self.player.play(key, stage, x0, y0, speed)
 
     def flash_shortcut(self, kind, times=2):
         """Lights the shortcut button `kind` up briefly, `times` times, to point at it (the
@@ -1209,8 +1262,9 @@ class PortraitView(tk.Canvas):
     def draw_wins_bar(self, wins):
         """Draws the wins bar at self.bar_at. wins: (wins, wins needed).
 
-        Right after a partial win (partial_win) it is drawn in motion: the new part fills up,
-        the whole bar lights up and swells a little, and "+1" rises next to it and fades.
+        Right after a change (wins_changed) it is drawn in motion. A win: the new part fills up,
+        the whole bar lights up and swells a little, and "+1" rises next to it and fades. A
+        lost win: the part drains away, the bar turns red and trembles, and "-1" sinks down.
         """
         self.delete("winsbar")
         (cx, by), (have, needed) = self.bar_at, wins
@@ -1222,38 +1276,49 @@ class PortraitView(tk.Canvas):
         else:
             fill = 1 - (1 - min(1.0, p / 0.55)) ** 3           # quick at first, then slower
             glow = math.sin(math.pi * p)                       # up and down again: 0, 1, 0
+            if self.win_anim[3] > 0:
+                shown, grow, dx = have - 1 + fill, glow, 0
+                c1, c2 = lighten(c1, .4 * glow), lighten(c2, .4 * glow)
+                sign, colour, y = "+1", ACCENT2, by - round(px(20) * p)
+            else:
+                shown, grow, dx = have + 1 - fill, 0, round(math.sin(p * 40) * px(4) * (1 - p) ** 2)
+                red = min(1.0, (1 - p) * 1.6)                  # red at once, then slowly normal
+                c1, c2 = mix(c1, LIFE_DARK, red), mix(c2, LIFE_RED, red)
+                sign, colour, y = "\u22121", LIFE_RED, by - px(6) + round(px(18) * p)
             # __wrapped__: the function without its cache; these in-between pictures are
             # shown for one frame only.
-            img = wins_bar_img.__wrapped__(bw + 2 * round(px(5) * glow), bh + 2 * round(px(2) * glow),
-                                           have - 1 + fill, needed, lighten(c1, .4 * glow), lighten(c2, .4 * glow))
-            self.create_text(cx - bw // 2 - px(24), by - round(px(20) * p), text="+1", font=font(14, True),
-                             fill=mix(ACCENT2, SURFACE, max(0.0, p - .5) * 2), tags=("ui", "winsbar"))
+            img = wins_bar_img.__wrapped__(bw + 2 * round(px(5) * grow), bh + 2 * round(px(2) * grow),
+                                           shown, needed, c1, c2)
+            self.create_text(cx - bw // 2 - px(24), y, text=sign, font=font(14, True),
+                             fill=mix(colour, SURFACE, max(0.0, p - .5) * 2), tags=("ui", "winsbar"))
+            cx += dx
         self.bar_img = img                                     # keeps the picture alive
         self.create_image(cx, by, image=img, tags=("ui", "winsbar"))
         self.create_text(cx, by, text=f"{have} / {needed}  {'Win' if needed == 1 else 'Wins'}",
                          fill=TEXT, font=font(11, True), tags=("ui", "winsbar"))
 
-    def partial_win(self):
-        """The short animation of a win that does not complete the character yet (a completed
-        one gets confetti instead). Called by the gamemode after the win was counted; without
-        a wins bar nothing happens."""
+    def wins_changed(self, change):
+        """The short animation of the wins bar: change +1 after a win that does not complete the
+        character yet (a completed one gets the animation chosen in Settings instead), -1 when a
+        loss took a win. Called by the gamemode after the win was counted; without a wins bar
+        nothing happens."""
         wins = self.app.mode.wins_bar(self.name)
         if wins:
-            running, self.win_anim = self.win_anim, (time.monotonic(), self.name, wins[0])
+            running, self.win_anim = self.win_anim, (time.monotonic(), self.name, wins[0], change)
             if running is None:
-                self._partial_step()
+                self._wins_step()
 
     def win_progress(self, have):
-        """How far the partial win animation is (0..1), or None when none is running. It ends
+        """How far the wins bar animation is (0..1), or None when none is running. It ends
         early when another character or number of wins is shown (a roll, Undo)."""
         if self.win_anim is None:
             return None
-        start, name, wins = self.win_anim
-        p = (time.monotonic() - start) / PARTIAL_WIN_SECONDS
+        start, name, wins, _change = self.win_anim
+        p = (time.monotonic() - start) / WINS_BAR_SECONDS
         return p if p < 1 and (name, wins) == (self.name, have) else None
 
-    def _partial_step(self):
-        """One frame of the partial win animation; repeats every 16 ms until it is over."""
+    def _wins_step(self):
+        """One frame of the wins bar animation; repeats every 16 ms until it is over."""
         wins = self.app.mode.wins_bar(self.name)
         running = bool(wins) and self.win_progress(wins[0]) is not None
         if not running:
@@ -1261,51 +1326,16 @@ class PortraitView(tk.Canvas):
         if wins and self.find_withtag("winsbar"):
             self.draw_wins_bar(wins)
         if running:
-            self.after(16, self._partial_step)
+            self.after(16, self._wins_step)
 
-    def burst(self, palette, count=48):
-        """Confetti: `count` small squares fly out of the picture's centre and fall down.
-
-        palette: the colours to pick from. Called when a roll ends (game.py) and by the
-        gamemode when a character is marked completed. Each burst gets its own random tag (on top of the
-        shared "confetti" tag), so several bursts can run at once and each one deletes
-        only its own pieces at the end.
-        """
+    def burst(self, moment):
+        """Confetti out of the picture's centre (animations.confetti). Called by app.animate
+        (game.py) while "Confetti (Legacy)" is chosen in Settings."""
         w, h = self.winfo_width(), self.winfo_height()
         if w < 100:
             return
         size, cx, top = self.geometry_for(w, h)
-        ox, oy = cx, top + size // 2
-        tag = f"c{random.randrange(10**9)}"
-        parts = []
-        for _ in range(count):
-            ang = random.uniform(0, 2 * math.pi)            # a random direction
-            spd = random.uniform(4, 11) * theme.SCALE       # pixels per frame
-            s = random.uniform(4, 8) * theme.SCALE          # square size
-            item = self.create_rectangle(ox, oy, ox + s, oy + s, outline="",
-                                         fill=random.choice(palette), tags=("confetti", tag))
-            # One piece: [item, x, y, x speed, y speed, size, shrink factor]. The y speed gets
-            # an extra -3 (upwards), so the confetti first jumps up before it falls.
-            parts.append([item, ox, oy, math.cos(ang) * spd, math.sin(ang) * spd - 3 * theme.SCALE, s, 1.0])
-        self._burst_step(parts, tag, 0)
-
-    def _burst_step(self, parts, tag, n):
-        """Moves all confetti pieces one frame; repeats every 16 ms for 55 frames (~0.9 s).
-
-        n: the frame number. At the end the pieces of this burst are deleted.
-        """
-        if n >= 55:
-            self.delete(tag)
-            return
-        for p in parts:
-            p[1] += p[3]                           # move
-            p[2] += p[4]
-            p[4] += 0.45 * theme.SCALE             # gravity: falls faster every frame
-            p[3] *= 0.985                          # air resistance slows the sideways movement
-            p[6] *= 0.975                          # the pieces slowly shrink away
-            s = p[5] * p[6]
-            self.coords(p[0], p[1], p[2], p[1] + s, p[2] + s)
-        self.after(16, self._burst_step, parts, tag, n + 1)
+        confetti(self, cx, top + size // 2, moment, theme.SCALE)
 
 
 # ---------- Main application ----------

@@ -397,19 +397,22 @@ def trophy_img(size, color):
     return ImageTk.PhotoImage(layer.resize((size, size), Image.LANCZOS))
 
 
+COST = "#fb923c"            # orange: the shortcut for Losses Cost Wins
+
+
 @lru_cache(maxsize=32)
 def shortcut_img(kind, size, active, hover=False):
     """Little round shortcut button on the portrait: a heart (lives), a padlock (Completion
-    Required, matchpoint.py) or a trophy (completion).
+    Required), "-1" (Losses Cost Wins, both matchpoint.py) or a trophy (completion).
 
-    kind: "lives" for the heart, "required" for the padlock, anything else for the trophy; size: diameter in pixels;
-    active: the feature is switched on (coloured); hover: the mouse is over the button
+    kind: "lives" for the heart, "required" for the padlock, "cost" for the "-1", anything else
+    for the trophy; size: diameter in pixels; active: the feature is switched on (coloured); hover: the mouse is over the button
     (slightly lighter). Returns a PhotoImage. Used by the portrait in widgets.py.
     """
     big = size * SS
     layer = Image.new("RGBA", (big, big), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
-    accent = {"lives": LIFE_RED, "required": ACCENT2}.get(kind, GOLD)
+    accent = {"lives": LIFE_RED, "required": ACCENT2, "cost": COST}.get(kind, GOLD)
     fill = mix(accent, SURFACE, 0.80) if active else (lighten(CARD, 0.06) if hover else CARD)
     edge = accent if active else (DIM if hover else BORDER)
     ink = accent if active else (MUTED if hover else DIM)
@@ -440,6 +443,10 @@ def shortcut_img(kind, size, active, hover=False):
         for left, right in ((0.27, 0.39), (0.61, 0.73)):     # its two straight ends
             d.rectangle([*P(left, 0.34), *P(right, 0.50)], fill=col)
         d.rounded_rectangle([*P(0.16, 0.42), *P(0.84, 0.92)], radius=big * f * 0.10, fill=col)
+    elif kind == "cost":                                     # "-1", drawn as shapes
+        d.rounded_rectangle([*P(0.04, 0.47), *P(0.44, 0.61)], radius=big * f * 0.05, fill=col)
+        d.rounded_rectangle([*P(0.70, 0.14), *P(0.86, 0.90)], radius=big * f * 0.05, fill=col)
+        d.line([P(0.56, 0.36), P(0.78, 0.20)], fill=col, width=int(big * f * 0.15), joint="curve")
     else:                                                    # trophy
         _draw_trophy(d, P, big * f, col)
     return ImageTk.PhotoImage(layer.resize((size, size), Image.LANCZOS))

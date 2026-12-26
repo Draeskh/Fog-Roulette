@@ -58,8 +58,9 @@ from PIL import Image, ImageOps, ImageTk
 from .config import APP_DIR, CREDITS, CUSTOM_ICON, LICENSE_TEXT, WINDOW_SIZES, resources_dir, sounds_dir
 from .version import VERSION
 from .images import MAX_NUMBER
-from .theme import ACCENT, ACCENT2, BG, BORDER, CARD, DEFAULT_HEADLINE, DIM, GOLD, GREEN, HEAD_COLOR, HEADLINE_MAX, MUTED, SURFACE, TEXT, font, px
-from .graphics import APP_ICO, DEFAULT_ICON, ICON_PRESETS, ICON_SIZES, app_icon_image
+from .theme import ACCENT, ACCENT2, BG, BORDER, CARD, DEFAULT_HEADLINE, DIM, GOLD, GREEN, GREEN_DARK, HEAD_COLOR, HEADLINE_MAX, MUTED, SURFACE, TEXT, font, px, rgb
+from .graphics import APP_ICO, DEFAULT_ICON, ICON_PRESETS, ICON_SIZES, app_icon_image, frame_layer
+from .animations import CHOICES, EFFECTS, Player, Stage, confetti
 from .widgets import RoundButton, Slider, fit_text
 from .sound import SOUND_EVENTS, SOUND_GROUPS
 from . import theme
@@ -362,6 +363,39 @@ class SettingsMixin:
                                    font=font(15, True), anchor="w"))
         self.update_mode_cards()
 
+        # ----- Appearance tab: Animations card -----
+        card_an = tk.Frame(pages["appearance"], bg=SURFACE, highlightbackground=BORDER, highlightthickness=1)
+        inner_an = tk.Frame(card_an, bg=SURFACE)
+        inner_an.pack(fill="x", padx=px(18), pady=px(16))
+        tk.Label(inner_an, text="Animations", bg=SURFACE, fg=TEXT, font=font(13, True)).pack(anchor="w")
+        tk.Label(inner_an, text="What the big portrait shows after a roll or a click on a card (a quick "
+                                "version), when a character is completed, and after Lost!.",
+                 bg=SURFACE, fg=MUTED, font=font(11), justify="left",
+                 wraplength=px(440)).pack(anchor="w", pady=(px(2), px(10)))
+        row_an = tk.Frame(inner_an, bg=SURFACE)
+        row_an.pack(fill="x")
+        # The preview on the right: a small portrait that plays the animation just chosen.
+        self.anim_preview = tk.Canvas(row_an, width=px(190), height=px(170), bg=SURFACE,
+                                      highlightthickness=0, bd=0)
+        self.anim_preview.pack(side="right", padx=(px(12), 0))
+        self.anim_player = Player(self.anim_preview)
+        left_an = tk.Frame(row_an, bg=SURFACE)
+        left_an.pack(side="left", fill="x", expand=True)
+        self.anim_buttons = {}
+        for moment, label in (("select", "Character Selected"), ("complete", "Character Completed"),
+                              ("lost", "Match Lost")):
+            tk.Label(left_an, text=label, bg=SURFACE, fg=TEXT, font=font(12)).pack(
+                anchor="w", pady=(0 if moment == "select" else px(12), px(4)))
+            line = tk.Frame(left_an, bg=SURFACE)
+            line.pack(fill="x")
+            RoundButton(line, "Play", lambda m=moment: self.preview_animation(m), "neutral", width=px(70),
+                        height=px(40), size=11, canvas_bg=SURFACE).pack(side="right", padx=(px(8), 0))
+            btn = RoundButton(line, "", lambda m=moment: self.open_animation_menu(m), "neutral",
+                              height=px(40), size=12, canvas_bg=SURFACE)
+            btn.pack(side="left", fill="x", expand=True)
+            self.anim_buttons[moment] = btn
+        self.update_animation_card()
+
         # ----- Appearance tab: Window size card -----
         card2 = tk.Frame(pages["appearance"], bg=SURFACE, highlightbackground=BORDER, highlightthickness=1)
         inner2 = tk.Frame(card2, bg=SURFACE)
@@ -656,7 +690,7 @@ class SettingsMixin:
 
         # Which cards go on which tab, top to bottom. To move a card, change it here.
         layout = {"characters": [card, card_m, card_l], "gameplay": mode_cards + [card_u], "sound": [card_s] + group_cards, "history": [card_hist],
-                  "appearance": [card_h, card_font, card_t, card2, card_f, card3], "data": [card_b, card_log],
+                  "appearance": [card_h, card_an, card_font, card_t, card2, card_f, card3], "data": [card_b, card_log],
                   "about": [card_a]}
         for key, cards in layout.items():
             for i, c in enumerate(cards):
@@ -1445,6 +1479,63 @@ class SettingsMixin:
         self.missing_info = None
         self.sound_group_widgets = {}
         self.undo_toggle = self.undo_label = self.undo_slider = None
+
+    def animation_choices(self, moment):
+        """(attribute with the choice, [(key, name)]) for "select", "complete" or "lost"."""
+        return f"{moment}_animation", CHOICES[moment][0]
+
+    def open_animation_menu(self, moment):
+        """The drop-down of the Animations card. Choosing saves and plays the preview."""
+        attr, choices = self.animation_choices(moment)
+
+        def choose(key):
+            """Takes over the choice."""
+            setattr(self, attr, key)
+            self.save_state()
+            self.update_animation_card()
+            self.preview_animation(moment)
+        self.open_dropdown(self.anim_buttons[moment], [
+            (name, lambda k=key: choose(k), key == getattr(self, attr), "") for key, name in choices])
+
+    def animation_stage(self, moment):
+        """The small portrait of the preview (Stage in animations.py): the selected character, or
+        any one, or an empty picture; green for "complete"."""
+        w, h, size, r = px(190), px(170), px(108), px(12)
+        ow, gap = px(2), px(3)
+        inner = size - 2 * (ow + gap)
+        name = self.current or next(iter(self.characters), None)
+        if name:
+            picture = self.make_tile(name, inner, px(8), fast=True).convert("RGBA")
+        else:
+            picture = Image.new("RGBA", (inner, inner), rgb(CARD) + (255,))
+        colours = (GREEN_DARK, GREEN) if moment == "complete" else (ACCENT, ACCENT2)
+        framed = frame_layer(size, r, ow, gap, *colours)
+        framed.alpha_composite(picture, ((size - inner) // 2, (size - inner) // 2))
+        return Stage(Image.new("RGB", (w, h), rgb(SURFACE)), framed, w // 2, h // 2, r, ow)
+
+    def preview_animation(self, moment):
+        """Plays the chosen animation in the Animations card. With "Off" the portrait just stands
+        still."""
+        stage = self.animation_stage(moment)
+        self.anim_still = ImageTk.PhotoImage(stage.full)      # stays when the animation is over
+        self.anim_player.stop()
+        self.anim_preview.delete("all")
+        self.anim_preview.create_image(0, 0, image=self.anim_still, anchor="nw")
+        key = getattr(self, self.animation_choices(moment)[0])
+        if key in EFFECTS:
+            self.anim_player.play(key, stage, 0, 0)
+        elif key == "confetti":
+            # Smaller and slower than on the big portrait, so it stays inside the preview.
+            confetti(self.anim_preview, stage.cx, stage.cy, moment, theme.SCALE * .75)
+
+    def update_animation_card(self):
+        """The chosen names on the drop-down buttons, and the still portrait."""
+        for moment, btn in self.anim_buttons.items():
+            attr, choices = self.animation_choices(moment)
+            btn.set_text(dict(choices)[getattr(self, attr)] + "  \u25be")
+        self.anim_still = ImageTk.PhotoImage(self.animation_stage("select").full)
+        self.anim_preview.delete("all")
+        self.anim_preview.create_image(0, 0, image=self.anim_still, anchor="nw")
 
     def settings_closed(self):
         """Shortly after the Settings window closed: see Gamemode.opened (gamemodes.py). Skipped
