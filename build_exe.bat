@@ -41,13 +41,10 @@ echo [1/3] Installing build tools (Pillow, PyInstaller)...
 %PY% -m pip install --upgrade pip pillow pyinstaller
 if errorlevel 1 goto fail
 
-rem The icon of the .exe file itself. Put your own app_icon.ico next to this
-rem script to use it; otherwise the default icon is created automatically.
-if exist app_icon.ico goto haveicon
-echo Creating the default app icon...
-%PY% fog_roulette.py --export-icon app_icon.ico
+rem The icon of the .exe file itself: the one chosen in the app (Settings, App Icon). Your
+rem own app_icon.ico next to this script is used instead when there is one.
+%PY% fog_roulette.py --export-icon build\exe_icon.ico
 if errorlevel 1 goto fail
-:haveicon
 
 echo.
 rem The bundled Roboto font files always go into the program folder (fogroulette\fonts).
@@ -77,8 +74,11 @@ if exist "%DATA%\sounds\*.wav" (
 rem A single FogRoulette.exe from an older build would only cause confusion: remove it.
 if exist dist\FogRoulette.exe del /q dist\FogRoulette.exe
 echo [2/3] Building the program folder...
-%PY% -m PyInstaller --noconfirm --clean --onedir --windowed --icon app_icon.ico %ADD% --name FogRoulette fog_roulette.py
+%PY% -m PyInstaller --noconfirm --clean --onedir --windowed --icon build\exe_icon.ico %ADD% --name FogRoulette fog_roulette.py
 if errorlevel 1 goto fail
+
+rem Windows remembers the icons of files; this makes it show the new one.
+ie4uinit.exe -show >nul 2>nul
 
 echo.
 echo [3/3] Making the share zip...

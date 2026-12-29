@@ -10,7 +10,7 @@ Main parts, in the order they appear
     1. Shape helpers: _mask (a rounded-rectangle stencil), rounded_img, gradient_strip,
        gradient_rounded, frame_layer / frame_img, nameplate_img, glow_img,
        check_badge.
-    2. App icons: ICON_PRESETS, app_icon_image(), export_icon().
+    2. App icons: ICON_PRESETS, app_icon_image(), export_icon() (for the .exe).
     3. Small symbols: alt_button_img (styles button), heart_img, trophy_img, shortcut_img, flag_img
        and wins_bar_img (the bar and the flags of the gamemodes),
        panel_metrics (shared sizes of the Lives / Completion panels), knob_img (slider knob),
@@ -48,6 +48,7 @@ Important ideas
 """
 import math
 import os
+import shutil
 from functools import lru_cache
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageTk
 from .config import APP_DIR
@@ -300,12 +301,39 @@ def app_icon_image(key):
     return tile.resize((256, 256), Image.LANCZOS)
 
 
-def export_icon(path):
-    """Writes the default icon as a .ico file (used by build_exe.bat for the .exe itself).
+def is_default_icon(path):
+    """True when this .ico file shows the default icon (older versions of build_exe.bat left
+    one next to the script). Compared as pictures, with a little tolerance."""
+    try:
+        with Image.open(path) as im:
+            shown = im.convert("RGBA").resize((256, 256))
+    except Exception:
+        return False
+    diff = ImageChops.difference(shown, app_icon_image(DEFAULT_ICON).convert("RGBA"))
+    return max(high for _low, high in diff.getextrema()) < 24
 
-    Called by fog_roulette.py when it is started as "fog_roulette.py --export-icon <path>".
+
+def export_icon(path, own="app_icon.ico"):
+    """Writes the icon for the .exe file (.ico). Returns a short text that says which one it is.
+
+    The first one that exists: your own file next to build_exe.bat (own), the icon chosen in
+    Settings (APP_ICO, written by apply_icon in settings.py), the default icon.
+    Called by fog_roulette.py when it is started as "fog_roulette.py --export-icon <path>",
+    which build_exe.bat does on every build.
     """
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    for source, text in ((own, "your own app_icon.ico"), (APP_ICO, "the one chosen in Settings")):
+        if not os.path.exists(source) or (source == own and is_default_icon(source)):
+            continue
+        try:
+            with Image.open(source) as im:
+                im.load()                                 # a damaged file fails here
+            shutil.copyfile(source, path)
+            return text
+        except Exception:
+            continue                                      # not readable: the next one
     app_icon_image(DEFAULT_ICON).save(path, format="ICO", sizes=ICON_SIZES)
+    return "the default icon"
 
 
 @lru_cache(maxsize=16)

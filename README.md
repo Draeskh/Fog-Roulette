@@ -60,8 +60,11 @@ The number only sets the order. Settings explains the format in full, including 
 
 ## Build and test
 
-- `build_exe.bat` builds the program folder `dist\FogRoulette`. It also packs in the zips and
-  sounds from your own `%APPDATA%\FogRoulette` folder.
+- `build_exe.bat` builds the program folder `dist\FogRoulette`. The .exe gets the icon you chose
+  in Settings; to give it another one, put your own `app_icon.ico` next to the script. It
+  also packs in the zips and sounds from your own `%APPDATA%\FogRoulette` folder.
+- **Settings > Appearance > App Icon > Create Desktop Shortcut** makes a shortcut that always shows
+  the icon you chose, without a new build.
 - `run_tests.bat` runs the tests.
 
 A guide to the code is at the top of `fog_roulette.py`.

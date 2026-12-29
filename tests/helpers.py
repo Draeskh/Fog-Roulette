@@ -21,6 +21,7 @@ os.environ["APPDATA"] = os.path.join(TMP, "appdata")                 # must be s
 os.environ["LOCALAPPDATA"] = os.path.join(TMP, "localappdata")       # is imported
 os.environ["CP_RESOURCES_DIR"] = os.path.join(TMP, "resources")
 os.environ["CP_SOUNDS_DIR"] = os.path.join(TMP, "sounds")           # the app's sounds folder
+os.environ["CP_DESKTOP_DIR"] = os.path.join(TMP, "desktop")         # never your real desktop
 os.environ.pop("CP_APP_FOLDER", None)       # no program folder unless a test sets one
 sys.path.insert(0, ROOT)
 
@@ -93,9 +94,10 @@ def make_zip(path, members):
 def reset_data():
     """A completely fresh start: no settings, no cache, no zips, no sound files, no pictures."""
     for p in (os.environ["APPDATA"], os.environ["LOCALAPPDATA"], os.environ["CP_RESOURCES_DIR"],
-              os.environ["CP_SOUNDS_DIR"], DATA):
+              os.environ["CP_SOUNDS_DIR"], os.environ["CP_DESKTOP_DIR"], DATA):
         shutil.rmtree(p, ignore_errors=True)
     os.makedirs(os.environ["CP_RESOURCES_DIR"], exist_ok=True)
+    os.makedirs(os.environ["CP_DESKTOP_DIR"], exist_ok=True)
 
 
 def write_state(**values):

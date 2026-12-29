@@ -451,6 +451,22 @@ class WindowMixin:
         except Exception:
             pass
 
+    @staticmethod
+    def own_taskbar_button():
+        """Windows, started as fog_roulette.py: a taskbar button of its own.
+
+        Windows otherwise counts the window as part of Python and shows Python's icon. The .exe
+        does not need it, and a button pinned to the taskbar would then appear twice. Has to be
+        called before the first window exists (app.py).
+        """
+        if getattr(sys, "frozen", False):                     # the .exe made by PyInstaller
+            return
+        try:
+            from ctypes import c_wchar_p, windll
+            windll.shell32.SetCurrentProcessExplicitAppUserModelID(c_wchar_p("Draeskh.FogRoulette"))
+        except Exception:
+            pass
+
     def apply_frame_style(self):
         """Gives the frameless window a taskbar button (Windows hides override-redirect ones).
 

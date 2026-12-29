@@ -15,8 +15,8 @@ WHAT THE APP DOES
   Shortcuts - each with its own switch and volume, every sound with its own switch, a
   play button and "File..." to use a WAV file of yours instead), Statistics
   (Match History on/off, Rolling History),
-  Appearance (headline, animations, font, location tags, window size and frame, app icon), Data
-  (Backup & Restore, Problem Log) and About (version, credits).
+  Appearance (headline, animations, font, location tags, window size and frame, app icon and
+  desktop shortcut), Data (Backup & Restore, Problem Log) and About (version, credits).
 - Only one copy of the app runs at a time; starting it again brings the open window forward.
 - The text uses Roboto Bold by default (bundled in fogroulette\fonts, nothing to install);
   another font can be chosen in Settings > Appearance (applies after a restart).
@@ -125,8 +125,10 @@ Your data:  %APPDATA%\FogRoulette\state.json    settings, the order of lists and
             %APPDATA%\FogRoulette\logs\        errors.log, the Problem Log (Settings > Data)
             %APPDATA%\FogRoulette\old data\    copies of files an update had to change
             %APPDATA%\FogRoulette\sound cache\  WAV files made for playing (rebuilt any time)
+            %APPDATA%\FogRoulette\shortcut icons\  the icons of the desktop shortcut
             %LOCALAPPDATA%\FogRoulette\cache    picture previews (safe to delete any time)
-Program:    build_exe.bat makes the folder dist\FogRoulette (FogRoulette.exe + _internal)
+Program:    build_exe.bat makes the folder dist\FogRoulette (FogRoulette.exe + _internal); the
+            .exe gets the icon chosen in Settings (or your own app_icon.ico next to the .bat)
             and "Fog Roulette <version>.zip" to share it. The zips and WAVs of YOUR
             resources and sounds folders (above) are packed into _internal\resources and
             _internal\sounds. The program reads them from there: built-in zips and default
@@ -188,6 +190,7 @@ main window, and a method from one file can call any method from another one.
     widgets.py    hand-drawn widgets: buttons, drop-down, slider, lives panel, title bar,
                   loading window, the Undo bar
     portrait.py   the big portrait and the completion bar
+    shortcut.py   the desktop shortcut with the icon chosen in Settings (Windows)
     instance.py   lets only one copy of the app run; a second start brings it to the front
 
   Next to this file
@@ -286,6 +289,6 @@ def main():
 # Runs only when this file is started directly (not when the tests import it).
 if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[1] == "--export-icon":   # used by build_exe.bat
-        export_icon(sys.argv[2])
+        print("Icon of the .exe file:", export_icon(sys.argv[2]))
         raise SystemExit(0)
     main()

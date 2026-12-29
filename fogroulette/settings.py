@@ -20,7 +20,8 @@ Main parts, in order:
    buttons), a scrollable middle that shows the page of the open tab, and a fixed footer
    with Close. Every page is a column of "cards" (framed boxes; settings_cards.py). At the end, one window
    size is worked out that fits every tab, so the window does not jump when switching.
-3. App Icon: icon_source, apply_icon, set_icon, choose_icon_image, update_icon_row.
+3. App Icon: icon_source, apply_icon, set_icon, choose_icon_image, update_icon_row,
+   create_shortcut and update_shortcut_text (the desktop shortcut, shortcut.py).
 4. Sound: update_sound_toggle, toggle_sound, the volume slider, test_sound, and the
    sound group cards (update_sound_groups, set_sound_group,
    toggle_sound_event, preview_sound, the group volume sliders, reset_sound_settings).
@@ -56,7 +57,7 @@ from tkinter import filedialog
 from tkinter import ttk
 import tkinter.font as tkfont
 from PIL import Image, ImageOps, ImageTk
-from .config import APP_DIR, CUSTOM_ICON, resources_dir, sounds_dir
+from .config import APP_DIR, CUSTOM_ICON, log_error, resources_dir, sounds_dir
 from .theme import (ACCENT, ACCENT2, BG, BORDER, CARD, DEFAULT_HEADLINE, DIM, GOLD, GREEN, GREEN_DARK,
                     HEAD_COLOR, HEADLINE_MAX, SURFACE, TEXT, font, px, rgb)
 from .graphics import APP_ICO, DEFAULT_ICON, ICON_PRESETS, ICON_SIZES, RISK, app_icon_image, check_badge, frame_layer, rounded_img
@@ -64,7 +65,7 @@ from .animations import CHOICES, EFFECTS, Stage, confetti, lose_ticks
 from .settings_cards import SettingsCardsMixin
 from .widgets import RoundButton, fit_text
 from .sound import SOUND_EVENTS, SOUND_GROUPS
-from . import theme
+from . import shortcut, theme
 
 
 CENTRED_TABS = {"about"}      # tabs whose card sits in the middle of the window
@@ -270,7 +271,8 @@ class SettingsMixin(SettingsCardsMixin):
         """Puts the chosen icon on all windows of the app and on the taskbar.
 
         Called at start-up (app.py), after a restore (state.py) and by set_icon. On Windows
-        it also writes app_icon.ico into the app folder and uses that.
+        it also writes app_icon.ico into the app folder and uses that; build_exe.bat takes
+        the icon of the .exe file from there (export_icon in graphics.py).
         """
         base = self.icon_source()
         # Several sizes, so Windows can pick a sharp one for each place (title bar, taskbar,
@@ -292,9 +294,16 @@ class SettingsMixin(SettingsCardsMixin):
                 base.save(APP_ICO, format="ICO", sizes=ICON_SIZES)
                 # default=...: used for every window of the app, also later ones.
                 self.iconbitmap(default=APP_ICO)
+                # The default only changes what new windows start with. The taskbar asks the
+                # main window itself, so it needs the icon as well (Windows: WM_SETICON).
+                self.iconbitmap(APP_ICO)
             except Exception:
                 # Only cosmetic: the iconphoto icon above is still there.
                 pass
+            try:
+                shortcut.follow(base, self.icon_choice)       # the desktop shortcut, if there is one
+            except Exception as err:
+                log_error("The desktop shortcut could not get the new icon", err)
 
     def set_icon(self, key):
         """Switches to the icon key (a preset key from graphics.ICON_PRESETS, or "custom").
@@ -306,6 +315,23 @@ class SettingsMixin(SettingsCardsMixin):
         self.apply_icon()
         self.save_state()
         self.update_icon_row()
+
+    def create_shortcut(self):
+        """The "Create Desktop Shortcut" button: puts Fog Roulette on the desktop with the chosen
+        icon. From then on apply_icon changes the icon of the shortcut as well."""
+        try:
+            shortcut.create(self.icon_source(), self.icon_choice)
+        except Exception as err:
+            log_error("The desktop shortcut could not be created", err)
+            self.ask("Could Not Create the Shortcut", str(err))
+        else:
+            self.sound.play("select")
+        self.update_shortcut_text()
+
+    def update_shortcut_text(self):
+        """The text next to that button: whether the shortcut is on the desktop."""
+        there = shortcut.exists()
+        self.shortcut_label.config(text="On your desktop" if there else "", fg=GREEN)
 
     def choose_icon_image(self):
         """The "Choose Image..." button: lets the user pick a picture for the app icon.

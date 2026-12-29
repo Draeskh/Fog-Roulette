@@ -43,7 +43,8 @@ What Is Tested
 - review     mistakes found in the code review of 0.1.25: rules, damaged and locked files, windows
 - numbers    the number on the character cards: place in the grid, and file number
 - window     headline, size presets, dialog placement, Enter on destructive buttons,
-             the steps the loading window shows
+             the steps the loading window shows, the icon of the taskbar and of the .exe,
+             and the desktop shortcut (in a folder of its own, never on your desktop)
 - pictures   parallel loading, the picture cache, memory when resizing
 - scrolling  the mouse wheel and touchpad scroll the area under the mouse (grid,
              Settings, Excluded), and a click gives that window the keyboard focus

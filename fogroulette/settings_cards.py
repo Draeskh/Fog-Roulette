@@ -387,8 +387,17 @@ class SettingsCardsMixin:
         RoundButton(btns3, "Default", lambda: self.set_icon(DEFAULT_ICON), "neutral",
                     width=px(100), height=px(36), size=11,
                     canvas_bg=SURFACE).pack(side="left", padx=(px(8), 0))
-        tk.Label(inner3, text="The icon of the .exe file itself is set when you build it: put your "
-                              "own app_icon.ico next to build_exe.bat.", bg=SURFACE, fg=DIM,
+        row3 = tk.Frame(inner3, bg=SURFACE)                  # the desktop shortcut (shortcut.py)
+        row3.pack(fill="x", pady=(px(8), 0))
+        self.shortcut_button = RoundButton(row3, "Create Desktop Shortcut", self.create_shortcut, "neutral",
+                                           width=px(220), height=px(36), size=11, canvas_bg=SURFACE)
+        self.shortcut_button.pack(side="left")
+        self.shortcut_label = tk.Label(row3, bg=SURFACE, font=font(11, True))
+        self.shortcut_label.pack(side="left", padx=(px(12), 0))
+        self.update_shortcut_text()
+        tk.Label(inner3, text="The shortcut always shows the icon chosen here. The .exe file cannot change "
+                              "its own icon; it gets the chosen one the next time you build it with "
+                              "build_exe.bat.", bg=SURFACE, fg=DIM,
                  font=font(10), justify="left", wraplength=px(440)).pack(anchor="w",
                                                                          pady=(px(10), 0))
         self.update_icon_row()

@@ -157,6 +157,7 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
             windll.shcore.SetProcessDpiAwareness(1)
         except Exception:
             pass
+        self.own_taskbar_button()
         # Clean up leftover window objects (for example from an earlier window in the tests)
         # now, on the main thread, before a new Tk exists (see destroy for the reason).
         gc.collect()                         # (see destroy: clean up only on the main thread)
@@ -317,6 +318,7 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         self.icon_tile_refs = []
         self.icon_row = None
         self.icon_name_label = None
+        self.shortcut_button = self.shortcut_label = None    # Create Desktop Shortcut and its text
         self.list_button = None
         # True while a Windows file chooser is open (set in locations.py, settings.py and
         # state.py); on_main_focus in dialogs.py then leaves the focus alone.

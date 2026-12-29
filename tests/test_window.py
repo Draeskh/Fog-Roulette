@@ -1,6 +1,10 @@
 """The window and its dialogs: headline, size presets, placement and keyboard safety."""
+import os
+import sys
 import tkinter as tk
 import unittest
+
+from PIL import Image
 
 import helpers as h
 
@@ -18,6 +22,86 @@ class Window(unittest.TestCase):
 
     def tearDown(self):
         h.close(self.app)
+
+    def test_the_exe_gets_the_chosen_icon(self):
+        """build_exe.bat: your own file, then the icon chosen in Settings, then the default."""
+        g, sizes = h.cp.graphics, {"format": "ICO", "sizes": h.cp.graphics.ICON_SIZES}
+        out, own = os.path.join(h.TMP, "build", "exe_icon.ico"), os.path.join(h.TMP, "app_icon.ico")
+        chosen, other = g.ICON_PRESETS[2][0], g.ICON_PRESETS[3][0]
+
+        def like(key):
+            """Does the written file show this icon?"""
+            with Image.open(out) as im:
+                return im.convert("RGBA").tobytes() == g.app_icon_image(key).convert("RGBA").tobytes()
+        if os.path.exists(g.APP_ICO):
+            os.remove(g.APP_ICO)
+        self.assertIn("default", g.export_icon(out, own))
+        self.assertTrue(like(g.DEFAULT_ICON))
+        os.makedirs(os.path.dirname(g.APP_ICO), exist_ok=True)
+        g.app_icon_image(chosen).save(g.APP_ICO, **sizes)
+        g.app_icon_image(g.DEFAULT_ICON).save(own, **sizes)      # left there by an older build
+        self.assertIn("Settings", g.export_icon(out, own))
+        self.assertTrue(like(chosen))
+        g.app_icon_image(other).save(own, **sizes)
+        self.assertIn("your own", g.export_icon(out, own))
+        self.assertTrue(like(other))
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_the_taskbar_gets_the_chosen_icon(self):
+        """The taskbar asks the main window for its icon (WM_GETICON); it has to have one."""
+        from ctypes import WinDLL, c_uint, c_void_p
+        u, app = WinDLL("user32"), self.app
+        u.SendMessageW.argtypes, u.SendMessageW.restype = [c_void_p, c_uint, c_void_p, c_void_p], c_void_p
+        u.GetParent.argtypes, u.GetParent.restype = [c_void_p], c_void_p
+
+        def icons():
+            """The handles of the small and the big icon."""
+            h.pump(app)
+            window = u.GetParent(app.winfo_id())
+            return [u.SendMessageW(window, 0x7F, size, None) for size in (0, 1)]
+        before = icons()
+        self.assertTrue(all(before), "an icon right after the start")
+        app.set_icon(h.cp.graphics.ICON_PRESETS[2][0])
+        after = icons()
+        self.assertTrue(all(after) and after != before, "and another one after a change")
+
+    def test_desktop_shortcut(self):
+        """Create Desktop Shortcut (shortcut.py), and the icon that follows the choice."""
+        app, sc = self.app, h.cp.fogroulette.shortcut
+        path = os.path.join(os.environ["CP_DESKTOP_DIR"], sc.NAME)
+        app.open_settings()
+        h.pump(app)
+        self.assertEqual(app.shortcut_label.cget("text"), "")
+        messages = []
+        app.ask = lambda title, *args, **more: messages.append(title)
+        app.set_icon(h.cp.graphics.ICON_PRESETS[1][0])
+        self.assertFalse(os.path.exists(path), "only the button makes one")
+        app.create_shortcut()
+        if sys.platform != "win32":
+            self.assertEqual(messages, ["Could Not Create the Shortcut"])
+            return
+        self.assertEqual((messages, app.shortcut_label.cget("text")), ([], "On your desktop"))
+
+        def icon():
+            """The name of the icon file the shortcut shows."""
+            with sc.Link() as link:
+                link.load(path)
+                self.assertTrue(os.path.exists(link.icon()))
+                return os.path.basename(link.icon())
+        for key in [row[0] for row in h.cp.graphics.ICON_PRESETS[1:4]]:
+            app.set_icon(key)
+            self.assertEqual(icon(), key + ".ico")
+        self.assertFalse(sc.follow(app.icon_source(), app.icon_choice), "nothing to change")
+        # A shortcut of that name that is not ours is left alone, until the button replaces it.
+        with sc.Link() as link:
+            link.load(path)
+            link.call(link.link, "set_icon", sys.executable, 0)
+            link.save(path)
+        app.set_icon(h.cp.graphics.ICON_PRESETS[1][0])
+        self.assertEqual((icon(), sc.exists()), (os.path.basename(sys.executable), False))
+        app.create_shortcut()
+        self.assertEqual((icon(), sc.exists()), (h.cp.graphics.ICON_PRESETS[1][0] + ".ico", True))
+        self.assertTrue(all(os.path.exists(part.strip('"')) for part in sc.target()))
 
     def test_headline_option(self):
         app = self.app
