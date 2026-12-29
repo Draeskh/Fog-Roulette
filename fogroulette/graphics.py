@@ -11,7 +11,8 @@ Main parts, in the order they appear
        gradient_rounded, frame_layer / frame_img, nameplate_img, glow_img,
        check_badge.
     2. App icons: ICON_PRESETS, app_icon_image(), export_icon().
-    3. Small symbols: alt_button_img (styles button), heart_img, trophy_img, shortcut_img,
+    3. Small symbols: alt_button_img (styles button), heart_img, trophy_img, shortcut_img, flag_img
+       and wins_bar_img (the bar and the flags of the gamemodes),
        panel_metrics (shared sizes of the Lives / Completion panels), knob_img (slider knob),
        caption_glyph (minimize / maximize / close symbols of the custom title bar).
 
@@ -181,7 +182,7 @@ def nameplate_img(w, h, r, c1, c2, rivet=2):
     bottom edge and a rivet at each end. The text is drawn on top of it.
 
     w, h: size; r: corner radius; c1 -> c2: colours of the underline; rivet: radius of the
-    rivets in pixels. Returns a PhotoImage. Used under the portrait (widgets.py) and on the
+    rivets in pixels. Returns a PhotoImage. Used under the portrait (portrait.py) and on the
     grid cards (grid.py). Main thread only.
     """
     w, h = max(int(w), 8), max(int(h), 8)
@@ -214,7 +215,7 @@ def glow_img(w, h, r, color, blur, alpha=190):
     w, h, r: the rectangle the glow belongs to; color: glow colour; blur: how far the glow
     spreads; alpha: its strength (0..255). The picture is bigger than w x h by `padding` on
     every side, so the caller places it `padding` pixels up and left of the rectangle.
-    Used for the selected grid card (grid.py) and the portrait and buttons (widgets.py).
+    Used for the selected grid card (grid.py), the portrait (portrait.py) and the loading window.
     Main thread only.
     """
     pad = blur * 3                               # room for the blur to fade out completely
@@ -313,7 +314,7 @@ def alt_button_img(size, active):
     accent colours while an alternate style is shown.
 
     size: diameter in pixels; active: True while the character shows an alternate picture.
-    Returns a PhotoImage. Used on the grid cards (grid.py) and the portrait (widgets.py).
+    Returns a PhotoImage. Used on the grid cards (grid.py) and the portrait (portrait.py).
     """
     big = size * SS
     # A radius of half the size makes the rounded square a circle.
@@ -398,6 +399,7 @@ def trophy_img(size, color):
 
 
 COST = "#fb923c"            # orange: the shortcut for Losses Cost Wins
+BALL = "#c9e265"            # tennis ball yellow: the shortcut for Matchpoint Required
 RISK = "#ea6a12"            # a darker orange: completed, but not behind a checkpoint yet
 
 
@@ -409,15 +411,17 @@ def shortcut_img(kind, size, active, hover=False):
 
     kind: "lives" for the heart, "required" for the padlock, "cost" for the "-1", "flag",
     "growing" for the steps, "cost_check" for "-C" (Losses Cost Checkpoints), "pick_roll" /
-    "pick_order" / "pick_free" for the dice, the crossed out dice and the arrow (picking.py), anything else for the trophy; size: diameter in pixels; active: the feature is switched on (coloured); hover: the mouse is over the button
-    (slightly lighter). Returns a PhotoImage. Used by the portrait in widgets.py.
+    "pick_order" / "pick_free" for the dice, the crossed out dice and the arrow (picking.py),
+    "match" for a tennis ball (Matchpoint Required, checkpoint.py), anything else for the trophy.
+    size: diameter in pixels; active: the feature is switched on (coloured); hover: the mouse is over the button
+    (slightly lighter). Returns a PhotoImage. Used by the portrait in portrait.py.
     """
     big = size * SS
     layer = Image.new("RGBA", (big, big), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
     accent = {"lives": LIFE_RED, "required": ACCENT2, "cost": COST, "cost_check": COST,
               "pick_roll": ACCENT2, "pick_order": GOLD, "pick_free": GREEN,
-              "flag": GREEN, "growing": ACCENT}.get(kind, GOLD)
+              "flag": GREEN, "growing": ACCENT, "match": BALL}.get(kind, GOLD)
     # (hover also makes a switched-on button lighter, so flash_shortcut can be seen on it)
     fill = mix(accent, SURFACE, 0.55 if hover else 0.80) if active else (lighten(CARD, 0.06) if hover else CARD)
     edge = accent if active else (DIM if hover else BORDER)
@@ -468,6 +472,11 @@ def shortcut_img(kind, size, active, hover=False):
     elif kind == "pick_free":                                # a mouse pointer
         d.polygon([P(0.22, 0.02), P(0.22, 0.86), P(0.41, 0.69), P(0.54, 0.98), P(0.68, 0.92),
                    P(0.55, 0.63), P(0.82, 0.62)], fill=col)
+    elif kind == "match":                                    # a tennis ball with its two seams
+        d.ellipse([*P(0.03, 0.03), *P(0.97, 0.97)], fill=col)
+        # (arcs in the colour of the button, no longer than the ball)
+        for x0, a, b in ((-0.66, -62, 62), (0.72, 118, 242)):
+            d.arc([*P(x0, 0.03), *P(x0 + 0.94, 0.97)], a, b, fill=rgb(fill) + (255,), width=int(big * f * 0.09))
     elif kind == "flag":
         _draw_flag(d, P, big * f, col)
     elif kind == "growing":                                  # three steps, each one higher
@@ -488,7 +497,7 @@ def _draw_flag(d, P, size_px, col):
 
 @lru_cache(maxsize=32)
 def flag_img(size, color):
-    """A small flag, size x size pixels, for the completion bar (StatsPanel in widgets.py). Its pole
+    """A small flag, size x size pixels, for the completion bar (StatsPanel in portrait.py). Its pole
     begins at the left edge. Returns a PhotoImage. Main thread only."""
     big = size * SS
     layer = Image.new("RGBA", (big, big), (0, 0, 0, 0))
@@ -502,7 +511,7 @@ def wins_bar_img(w, h, wins, needed, c1, c2):
     gradient (c1 to c2) as far as `wins` of `needed`. Up to ten wins get a thin line between
     them, so they can be counted.
 
-    w, h: size in screen pixels. The number on it is drawn by the portrait (widgets.py).
+    w, h: size in screen pixels. The number on it is drawn by the portrait (portrait.py).
     Returns a PhotoImage. Main thread only.
     """
     big_w, big_h = w * SS, h * SS

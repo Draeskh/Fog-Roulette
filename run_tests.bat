@@ -27,7 +27,7 @@ if errorlevel 1 (
 
 for /f "delims=" %%V in ('%PY% --version 2^>^&1') do echo Using %%V  ^(%PY%^)
 echo Small windows will open and close by themselves while the tests run.
-echo Please do not click into them. It takes a few minutes.
+echo Several run at the same time. Please do not click into them; it takes a few minutes.
 echo Your own progress and settings are not touched.
 echo.
 %PY% tests\run_all.py %*

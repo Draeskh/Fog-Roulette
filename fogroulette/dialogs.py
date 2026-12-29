@@ -213,8 +213,7 @@ class DialogsMixin:
         """Puts a modal dialog back in front and gives it the grab again.
 
         win: the dialog (nothing happens for None or the main window itself). Called by
-        on_main_focus, and after a Windows file chooser closes (locations.py, settings.py,
-        state.py: right away and again 150 ms later).
+        on_main_focus, and after a Windows file chooser closes (reclaim_after_chooser).
         """
         if win is None or win is self:
             return
@@ -225,6 +224,23 @@ class DialogsMixin:
                 win.grab_set()
         except tk.TclError:
             pass
+
+    def reclaim_after_chooser(self, win):
+        """After a Windows file chooser closed: puts the dialog win (Settings) back in front at
+        once, and again 150 ms later, because Windows sometimes reorders the windows a moment
+        late. Not when another dialog has opened by then, e.g. "Backup Saved": it would lose the
+        grab, and its buttons could not be clicked."""
+        self.reclaim_modal(win)
+
+        def again():
+            """The second time."""
+            try:
+                holder = self.grab_current()
+                if holder is None or holder.winfo_toplevel() is win:
+                    self.reclaim_modal(win)
+            except (tk.TclError, KeyError):
+                pass
+        self.after(150, again)
 
     def on_main_focus(self, e):
         """Clicking the main window while a dialog is open must never bury the dialog.

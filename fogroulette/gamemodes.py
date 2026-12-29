@@ -73,6 +73,11 @@ class Gamemode:
         """The character selected in this gamemode on the open list, or None."""
         return self.progress()["current"]
 
+    def select(self, name):
+        """Makes name (or None) the selected character of the open list. app.current = name
+        comes here; the caller saves and redraws."""
+        self.progress()["current"] = name
+
     def is_open(self, lid):
         """True while this gamemode is open together with list lid. Pop-ups that appear a
         moment later check it, because the user may have switched meanwhile."""
@@ -129,6 +134,11 @@ class Gamemode:
         return []
 
     # ---------- The panel under the portrait ----------
+    def setting_matters(self, attr):
+        """Each gamemode: False while the setting attr has no effect because of another one; its
+        number or button is dimmed then."""
+        return True
+
     def build(self, parent):
         """Each gamemode: makes its buttons and bars inside the frame parent (called once)."""
 
@@ -147,9 +157,6 @@ class Gamemode:
         the card menu)?"""
         return True
 
-    def rolled(self, name):
-        """Each gamemode: called when a roll ended on character name (already selected)."""
-
     def hint_text(self):
         """Each gamemode: the small tip above the grid."""
         return HINT_TEXT
@@ -162,6 +169,11 @@ class Gamemode:
     def follow_order(self, quiet=False, to=None):
         """Each gamemode: characters played in order: selects the one whose turn it is. Called
         when the grid is sorted another way (picking.py)."""
+
+    def side_shortcut(self):
+        """Each gamemode: (kind, picture for shortcut_img, on) of one more button, to the right of
+        that one, or None. A click calls toggle_shortcut(kind)."""
+        return None
 
     def next_picking(self):
         """Each gamemode: a click on that button."""

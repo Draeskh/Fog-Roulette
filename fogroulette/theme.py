@@ -63,7 +63,7 @@ def px(v):
 
 
 # ---------- The app font ----------
-# The font family and whether all text is bold. These are the defaults; apply_state in
+# The font family and whether all text is bold. These are the defaults; apply_look in
 # state.py replaces them with the saved choice from Settings > Appearance > Font before the
 # window is built. Changing them later only affects widgets built afterwards, which is why
 # the Font card offers a restart.

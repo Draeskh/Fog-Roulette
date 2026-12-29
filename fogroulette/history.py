@@ -55,14 +55,13 @@ TKINTER IDEAS USED HERE
 - The window is "modal" (make_modal in dialogs.py): the main window waits while it is open.
 """
 import csv
-import json
 import os
 import time
 import tkinter as tk
 from tkinter import filedialog, ttk
 from PIL import ImageTk
-from .config import (STATS_DIR, HISTORY_MAX, id_file_path, id_files, id_of_file, log_error,
-                     write_json_safely)
+from .config import (HISTORY_MAX, STATS_DIR, good_time, id_file_path, id_files, id_of_file, log_error,
+                     newest_id_files, read_json_file, write_json_safely)
 from .images import sort_key
 from .theme import (ACCENT, BG, BORDER, CARD, DIM, GOLD, GREEN_DARK, LIFE_DARK, MUTED,
                     SURFACE, TEXT, font, mix, px)
@@ -90,49 +89,64 @@ class HistoryMixin:
         overwritten by an empty history.
         """
         games, runs = [], []
-        for mode, path in [(m, p) for m in self.modes.values() for p in id_files(self.stats_folder(m))]:
-            try:
-                with open(path, "r", encoding="utf-8-sig") as f:
-                    data = json.load(f)
-                if not isinstance(data, dict):
-                    raise ValueError("not a history file")
-            except (OSError, ValueError) as err:
-                log_error(f"The history file {os.path.basename(path)} could not be read", err)
-                try:
-                    os.replace(path, path + ".damaged")
-                except OSError:
-                    pass
-                continue
-            for entries, key in ((games, "games"), (runs, "runs")):
-                entries += [dict(e, mode=mode.key) for e in data.get(key) or [] if isinstance(e, dict)]
+        for i, mode in enumerate(self.modes.values()):
+            self.loading_step(0.16 + 0.01 * i, f"Reading statistics\u2026  {i + 1} / {len(self.modes)}"
+                                               f"  \u00b7  {mode.name}")
+            for path in newest_id_files(self.stats_folder(mode))[0]:
+                data = self.read_history_file(mode, path)
+                games += data["games"]
+                runs += data["runs"]
         if games or runs:
-            # Mixed from several files: sort back into time order (oldest first).
-            self.apply_history({"games": sorted(games, key=lambda g: g.get("t", 0)),
-                                "runs": sorted(runs, key=lambda r: r.get("end", 0))})
+            self.apply_history({"games": games, "runs": runs})
+
+    def read_history_file(self, mode, path):
+        """The entries of one history file: {"games": [...], "runs": [...]}. A file that is there
+        but cannot be read now (locked) is remembered in self.history_unread."""
+        data = read_json_file(path, f"The history file {os.path.basename(path)}")
+        key = (mode.key, id_of_file(path))
+        if data is None and os.path.exists(path):
+            self.history_unread[key] = path
+        else:
+            self.history_unread.pop(key, None)
+        return {k: [dict(e, mode=mode.key) for e in (data or {}).get(k) or [] if isinstance(e, dict)]
+                if isinstance((data or {}).get(k), list) else [] for k in ("games", "runs")}
+
+    def history_readable(self, mode, lid):
+        """False while the history file of list lid could not be read since the start: writing it
+        would replace everything in it. Tries to read it again first."""
+        path = self.history_unread.get((mode.key, lid))
+        if path is None:
+            return True
+        data = self.read_history_file(mode, path)
+        if (mode.key, lid) in self.history_unread:
+            return False
+        self.apply_history({"games": data["games"] + self.games, "runs": data["runs"] + self.runs})
+        return True
 
     def apply_history(self, data):
         """Takes over a history dict ({"games": [...], "runs": [...]}) from the history files
-        or a backup. Entries that do not look right are skipped (a file may be old or
+        or a backup, oldest first. Entries that do not look right are skipped (a file may be old or
         edited), entries without a gamemode are from before there were several (Roulette), and
         each list keeps at most GAMES_MAX games and HISTORY_MAX runs."""
+        def usable(entries, results, when):
+            """The entries that look right, in time order (they can come from several files)."""
+            keys = list(self.modes)              # (a list: "in" works with any value from a file)
+            good = [dict(e, mode=e.get("mode", "roulette")) for e in entries
+                    if isinstance(e, dict) and e.get("mode", "roulette") in keys
+                    and e.get("result") in results and isinstance(e.get("lid"), str)
+                    and good_time(e.get(when)) is not None]
+            return sorted(good, key=lambda e: e[when])
         if not isinstance(data, dict):
             return
-        games = data.get("games")
+        games, runs = data.get("games"), data.get("runs")
         if isinstance(games, list):
-            self.games = self.cap_per_list(
-                [dict(g, mode=g.get("mode", "roulette")) for g in games
-                 if isinstance(g, dict) and g.get("mode", "roulette") in self.modes
-                 and g.get("result") in ("won", "lost", "rolled")
-                 and isinstance(g.get("char"), str) and isinstance(g.get("t"), (int, float))],
-                GAMES_MAX)
-        runs = data.get("runs")
+            self.games = self.cap_per_list([g for g in usable(games, ("won", "lost", "rolled"), "t")
+                                            if isinstance(g.get("char"), str)], GAMES_MAX)
         if isinstance(runs, list):
-            self.runs = self.cap_per_list(
-                [dict(r, mode=r.get("mode", "roulette")) for r in runs
-                 if isinstance(r, dict) and r.get("mode", "roulette") in self.modes
-                 and r.get("result") in ("won", "lost", "reset")
-                 and isinstance(r.get("end"), (int, float))],
-                HISTORY_MAX)
+            for r in runs:
+                if isinstance(r, dict) and good_time(r.get("start")) is None:
+                    r["start"] = r.get("end")
+            self.runs = self.cap_per_list(usable(runs, ("won", "lost", "reset"), "end"), HISTORY_MAX)
 
     @staticmethod
     def cap_per_list(entries, limit):
@@ -180,6 +194,8 @@ class HistoryMixin:
                 {e.get("lid") for e in self.games + self.runs if e["mode"] == m.key}
                 | {id_of_file(p) for p in id_files(folder)} - {None})
             for one in lids:
+                if not self.history_readable(m, one):
+                    continue                     # (its entries stay in memory until it works)
                 games = self.history_games(one, mode=m.key)
                 runs = self.history_runs(one, m.key)
                 try:
@@ -189,7 +205,7 @@ class HistoryMixin:
                         name = self.history_name(one)
                         keep = id_file_path(folder, one, name)
                         write_json_safely(keep, {"version": 2, "mode": m.key, "lid": one, "list": name,
-                                                 "games": games, "runs": runs})
+                                                 "games": games, "runs": runs}, indent=None)
                     # Older files of this list (another name, or none left at all) go away.
                     for path in id_files(folder, one):
                         if keep is None or os.path.normcase(path) != os.path.normcase(keep):

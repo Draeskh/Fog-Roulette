@@ -7,7 +7,8 @@ Only some areas:                       python tests\run_all.py saving lists
 
 What Happens
 - Small app windows open and close by themselves. Please don't click into them.
-- It takes about five minutes.
+- It takes a few minutes: several areas run at the same time. If something fails then, it gets a
+  second try alone, and only that one counts. run_tests.bat --one runs them one after the other.
 - Everything runs in temporary folders that are removed afterwards. Your own progress,
   settings, pictures and the resources folder are never read or changed.
 - No sound is heard: sounds are made and "played" through a silent stand-in.
@@ -39,6 +40,7 @@ What Is Tested
 - checkpoint Checkpoint Roulette: checkpoints, losses, the padlock, its options,
              Undo, the flags and falling ticks, the Statistics
 - picking    rolling, in order or free picking, in every gamemode
+- review     mistakes found in the code review of 0.1.25: rules, damaged and locked files, windows
 - numbers    the number on the character cards: place in the grid, and file number
 - window     headline, size presets, dialog placement, Enter on destructive buttons,
              the steps the loading window shows

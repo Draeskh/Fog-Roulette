@@ -67,9 +67,13 @@ class GameMixin:
         # (see the delays in roll_tick).
         steps = random.randint(24, 32)
         sequence, prev = [], self.current
-        for _ in range(steps - 1):
-            # Never the same character twice in a row, so every step visibly changes.
-            prev = random.choice([c for c in open_chars if c != prev])
+        for i in range(steps - 1):
+            # Never the same character twice in a row, so every step visibly changes; the last
+            # one before the winner is not the winner either (with only two that cannot be avoided).
+            choice = [c for c in open_chars if c != prev]
+            if i == steps - 2:
+                choice = [c for c in choice if c != final] or choice
+            prev = random.choice(choice)
             sequence.append(prev)
         sequence.append(final)
 
@@ -113,7 +117,6 @@ class GameMixin:
         """
         self.rolling = False
         self.current = self.shown = name
-        self.mode.rolled(name)
         if self.roll_history:
             self.log_game("rolled", name)        # Rolling History (Settings > Statistics)
         self.save_state()

@@ -143,7 +143,8 @@ class GridMixin:
         build_thumb_pair (images.py), which returns two Pillow images: the normal picture and
         the dimmed "completed" one. pump_thumbs then collects the results.
         """
-        order = list(self.characters) + [n for n in self.all_files if n not in set(self.characters)]
+        playing = set(self.characters)
+        order = list(self.characters) + [n for n in self.all_files if n not in playing]
         self.thumb_total, self.thumb_done = len(order), 0
         self.placeholders = None              # made again with the current sizes when needed
         self.update_loading_hint()
@@ -531,7 +532,7 @@ class GridMixin:
     def get_tile(self, name, size):
         """The big portrait picture of a character as a PhotoImage, `size` pixels square.
 
-        Called by PortraitView.redraw (widgets.py) every time the portrait is drawn, which
+        Called by PortraitView.redraw (portrait.py) every time the portrait is drawn, which
         during a roll is many times a second. Recently used pictures are kept in self.tiles,
         so flipping back to a character is instant.
         """

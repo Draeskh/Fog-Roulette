@@ -11,8 +11,9 @@ gamemode here, and `self.app` is the main window: self.app.ask() is a message bo
 (dialogs.py), self.app.save_state() saves (state.py), and so on.
 
 Matchpoint Roulette (matchpoint.py) inherits from Roulette and changes some of its rules. The
-small methods it replaces are count_win, uncount_win, win_sound, celebrate, win_note,
-loss_takes_win and tracks. Checkpoint Roulette (checkpoint.py) does the same, without lives.
+counting of several wins per character (wins_needed) is here, because Checkpoint Roulette
+(checkpoint.py) can use it as well. Small methods they replace are complete, uncomplete, win_sound,
+celebrate, win_note, loss_takes_win and tracks.
 
 MAIN PARTS (in the order they appear)
 1. Settings (Lives, Completion Progress) with their cards in the Settings window, and the panel: the four buttons, the lives counter
@@ -44,17 +45,21 @@ import tkinter as tk
 from .config import HISTORY_MAX, new_check
 from .picking import Picking
 from .theme import BG, px
-from .widgets import LivesPanel, RoundButton, StatsPanel
+from .portrait import StatsPanel
+from .widgets import LivesPanel, RoundButton
 
 
 class Roulette(Picking):
     """The gamemode Roulette: a win completes a character, a loss costs a life."""
     key, name = "roulette", "Roulette"
     RESET_TEXT = "mark all characters of this list as not completed"     # what Reset does
+    done_is_final = False    # True: a completed character cannot lose any more (Lost! is grey)
 
     def __init__(self, app):
         """Sets the default settings; load_settings replaces them with the saved ones."""
         super().__init__(app)
+        self.last_enter = 0.0               # when Enter was pressed last (on_enter)
+        self.done_job = None                # the after() id of a planned Congratulations pop-up
         self.lives_enabled = False          # setting: count lives
         self.lives_max = 3                  # setting: how many lives a list starts with
         self.completion_enabled = True      # setting: progress bar; Won! also completes
@@ -127,6 +132,10 @@ class Roulette(Picking):
         self.reset_button = RoundButton(btns, "Reset", self.reset_progress, "danger", height=px(48))
         self.reset_button.grid(row=1, column=1, sticky="nsew", padx=(gap, 0), pady=(gap, 0))
 
+    def setting_matters(self, attr):
+        """The number of lives only matters while Lives are on."""
+        return super().setting_matters(attr) and (attr != "lives_max" or self.lives_enabled)
+
     def update_buttons(self, busy):
         """Sets the text and the state of the four buttons and refreshes the lives counter.
 
@@ -144,12 +153,13 @@ class Roulette(Picking):
         self.complete_button.set_text("Undo Won" if done else "Won!")
         self.complete_button.set_kind("neutral" if done else "success")
         self.complete_button.set_enabled(picked)
-        self.lost_button.set_enabled(picked and (not self.lives_enabled or self.lives_left() > 0))
+        self.lost_button.set_enabled(picked and (not self.lives_enabled or self.lives_left() > 0)
+                                     and not (done and self.done_is_final))
         self.reset_button.set_enabled(not busy and self.can_reset())
         self.refresh_lives()
 
     def update_progress(self):
-        """Feeds the completion bar (StatsPanel in widgets.py): on/off and "done / total"."""
+        """Feeds the completion bar (StatsPanel in portrait.py): on/off and "done / total"."""
         self.stats.set_enabled(self.completion_enabled)
         self.stats.set_progress(len(self.done_set()), len(self.app.characters))
 
@@ -172,21 +182,72 @@ class Roulette(Picking):
 
     def on_space(self):
         """Space: Roll / Reroll, or Next."""
+        self.last_enter = 0.0                # (Enter was let go)
         self.press_roll()
 
     def on_enter(self):
-        """Enter: Won! (never takes a win back)."""
-        self.mark_completed()
+        """Enter: Won! (never takes a win back). Windows repeats a key that is held down; those
+        repeats are ignored (the first comes after up to a second), or holding Enter would add win
+        after win."""
+        now = time.monotonic()
+        held, self.last_enter = now - self.last_enter < 1.1, now
+        if not held:
+            self.mark_completed()
 
     def on_double_click(self, name):
         """A double-click on a card: Won! or "Undo Won" for it."""
         self.toggle_completed(name)
 
     def add_card_entries(self, menu, name):
-        """The card menu starts with Won! or "Undo Won"."""
+        """The card menu starts with Won! or "Undo Won", and "Undo Last Win" for a character that
+        has only some of its wins."""
         menu.add_command(label="Undo Won" if self.is_done(name) else "Won!",
                          state="normal" if self.can_select(name) else "disabled",
                          command=lambda: self.toggle_completed(name))
+        if self.wins_needed and not self.is_done(name) and self.progress()["wins"].get(name):
+            menu.add_command(label="Undo Last Win", command=lambda: self.undo_last_win(name))
+
+    def undo_last_win(self, name):
+        """Takes back the last win of a character that is not completed yet (card menu)."""
+        if self.app.rolling or not self.progress()["wins"].get(name):
+            return
+        lid = self.app.active_list
+        self.undo_win(lid, name, self.newest_game(lid, name, "won"))
+
+    def shown_wins(self, name):
+        """With several wins per character (wins_needed): the wins to show for this one. A completed
+        one always has all it needs, also when the number was changed afterwards."""
+        prog = self.progress()
+        if name in prog["completed"]:
+            return self.wins_needed
+        return min(prog["wins"].get(name, 0), self.wins_needed)
+
+    def card_badge(self, name):
+        """"2/3" on the card of a character with some, but not all, of its wins."""
+        wins = self.shown_wins(name) if self.wins_needed else 0
+        return f"{wins}/{self.wins_needed}" if wins and not self.is_done(name) else None
+
+    def opened(self):
+        """What a newly opened gamemode does: see complete_ready, and opened in picking.py."""
+        self.complete_ready()
+        super().opened()
+
+    def complete_ready(self):
+        """Completes the characters of the open list that have enough wins since the wins needed
+        were lowered. When these were the last ones, the run is won."""
+        prog = self.progress()
+        ready = [c for c, n in prog["wins"].items()
+                 if self.wins_needed and n >= self.wins_needed and c not in prog["completed"]]
+        if not ready:
+            return
+        for name in ready:
+            self.complete(prog, name)
+        if self.all_done() and prog["run_start"] is not None:
+            self.end_run("won")
+            lid = self.app.active_list
+            self.app.after(900, lambda: self.show_all_done(lid))
+        self.app.save_state()
+        self.app.refresh_all()
 
     # ---------- 3. Won! ----------
     def complete_action(self):
@@ -229,14 +290,38 @@ class Roulette(Picking):
         self.app.refresh_all()
 
     def count_win(self, prog, name):
-        """A win of character name counts for the progress prog: here it completes it."""
-        prog["completed"].add(name)
+        """A win of character name counts for the progress prog. It completes the character; in a
+        gamemode with several wins per character (wins_needed) only the last one does."""
+        if self.wins_needed:
+            prog["wins"][name] = prog["wins"].get(name, 0) + 1
+            if prog["wins"][name] < self.wins_needed:
+                return
+        self.complete(prog, name)
 
     def uncount_win(self, prog, name):
         """The opposite of count_win. True when the character was completed before."""
         done = name in prog["completed"]
-        prog["completed"].discard(name)
+        if not self.wins_needed:             # one win is enough: the wins do not matter
+            self.uncomplete(prog, name)
+            return done
+        wins = prog["wins"].pop(name, 0)
+        if done:
+            # The number may have been changed since: a completed one counts as having all it
+            # needs (shown_wins), so one win back leaves it with one win missing.
+            wins = self.wins_needed
+            self.uncomplete(prog, name)
+        if wins > 1:
+            prog["wins"][name] = wins - 1
         return done
+
+    def complete(self, prog, name):
+        """Character name is completed (checkpoint.py does more here)."""
+        prog["completed"].add(name)
+
+    def uncomplete(self, prog, name):
+        """Character name is open again."""
+        prog["completed"].discard(name)
+
 
     def newest_game(self, lid, name, result):
         """The newest history entry of character name with this result on list lid, or None."""
@@ -264,6 +349,7 @@ class Roulette(Picking):
         entry = self.app.log_game("won", name)
         self.app.add_match(self, "won", name)          # into the run's save file (saves.py)
         won_all = False
+        after = self.order_next() if self.picking == "order" else None      # (before the win counts)
         if self.tracks:
             self.count_win(self.progress(), name)
             self.note_run_start()
@@ -276,25 +362,32 @@ class Roulette(Picking):
         seconds = self.celebrate(name)
         self.app.offer_undo(f"Won with {self.app.shown_name(name)}{self.win_note(name)}",
                         lambda: self.undo_win(lid, name, entry))
+        self.came_after = (lid, name, after) if self.tracks and self.is_done(name) else None
         self.go_on(seconds)
         if won_all:
             # Remember which list this was: by the time the pop-up is due, the user may
             # have switched to another list. The animation plays first.
-            self.app.after(max(900, round(seconds * 1000)), lambda: self.show_all_done(lid))
+            # (Only once, also when the win was undone and entered again quickly.)
+            if self.done_job is not None:
+                self.app.after_cancel(self.done_job)
+            self.done_job = self.app.after(max(900, round(seconds * 1000)), lambda: self.show_all_done(lid))
 
     def celebrate(self, name):
-        """What the portrait shows after a win: the animation for a completed character. Returns
-        its length in seconds."""
+        """What the portrait shows after a win: the animation for a completed character. A win that
+        is only a part of what it needs moves the small bar. Returns the length in seconds."""
+        if self.wins_needed and not self.is_done(name):
+            self.app.portrait.wins_changed(+1)
+            return 0
         return self.app.animate("complete")
 
     def win_sound(self, name):
-        """The sound of a win that was just counted: "won", or "partial_win" in a gamemode where
-        it was only a part of what completes the character (matchpoint.py)."""
-        return "won"
+        """The sound of a win that was just counted: "won", or "partial_win" when it was only a part
+        of what completes the character."""
+        return "partial_win" if self.wins_needed and not self.is_done(name) else "won"
 
     def win_note(self, name):
-        """More about a win for the Undo bar, after the character's name (here nothing)."""
-        return ""
+        """More about a win for the Undo bar, after the character's name: " (2 of 3)"."""
+        return f" ({self.shown_wins(name)} of {self.wins_needed})" if self.wins_needed else ""
 
     def all_done(self):
         """True when every character in play is completed (and there is at least one)."""
@@ -308,6 +401,7 @@ class Roulette(Picking):
         switched off, or if a character is no longer completed. Called by mark_completed
         through after().
         """
+        self.done_job = None
         if self.is_open(lid) and self.tracks and self.all_done():
             self.app.sound.play("all_done")              # the small fanfare (sound.py)
             self.app.ask("Congratulations", "You completed every character!")
@@ -344,6 +438,9 @@ class Roulette(Picking):
             return
         if self.lives_enabled and self.lives_left() <= 0:
             return
+        if self.done_is_final and self.is_done(name):
+            return
+        self.cancel_go_on()
         lid = self.app.active_list
         entry = self.app.log_game("lost", name)
         match = self.app.add_match(self, "lost", name)  # into the run's save file (saves.py)
@@ -462,21 +559,23 @@ class Roulette(Picking):
         self.app.refresh_history_window()
 
     def forget_run(self, lid, result):
-        """Takes back the newest history entry if it is a `result` of list lid - used when the
-        step that ended the run is undone (Undo completed, Undo/Restore a life). The run
-        then goes on: its start time comes back, and its save file is open again."""
+        """The step that ended the run of list lid with `result` ("won" or "lost") was undone
+        (Undo Won, Undo, Restore a Life): the run goes on. Its start time comes back, its save
+        file is open again, and its entry leaves the history. Does nothing when this run did not
+        end that way; the entry of an earlier run stays."""
         prog = self.progress(lid)
         run = prog["run"] if prog else None
-        if run and run["result"] == result:
-            run["result"] = run["end"] = None
-        # The newest run in memory may belong to another gamemode or list: look for the newest
-        # one of this list.
+        if not run or run["result"] != result:
+            return
+        ended, prog["run_start"] = run["end"], run["start"]
+        run["result"] = run["end"] = None
+        # end_run wrote the same time into both. The newest run in memory may belong to another
+        # gamemode or list: look for the newest one of this list.
         mine = self.app.history_runs(lid, self.key)
-        if mine and mine[-1]["result"] == result:
+        if mine and mine[-1]["result"] == result and mine[-1]["end"] == ended:
             entry = mine[-1]
+            prog["run_start"] = entry.get("start") or run["start"]
             self.app.runs = [r for r in self.app.runs if r is not entry]
-            if prog:
-                prog["run_start"] = entry.get("start")
             self.app.save_history(lid, self.key)
             self.app.refresh_history_window()
 
@@ -540,7 +639,7 @@ class Roulette(Picking):
         """The little heart / trophy buttons on the portrait.
 
         kind: "lives" for the heart; anything else means the trophy (completion). Called by
-        the portrait widget (widgets.py) when one of the two is clicked. Plays an on/off sound.
+        the portrait widget (portrait.py) when one of the two is clicked. Plays an on/off sound.
         """
         if self.app.rolling:
             return
@@ -567,7 +666,7 @@ class Roulette(Picking):
     def can_reset(self):
         """True if Reset has something to do: completed characters or lost lives.
 
-        Used by update_buttons to enable or grey out the Reset button.
+        A character with some of its wins counts too (matchpoint.py). Used by update_buttons to enable or grey out the Reset button.
         """
         return ((self.tracks and bool(self.done_set() or self.progress()["wins"]))
                 or (self.lives_enabled and self.lost > 0))

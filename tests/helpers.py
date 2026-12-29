@@ -30,6 +30,14 @@ from PIL import Image, ImageDraw  # noqa: E402
 cp.FogRoulette.SPLASH_MIN = 0          # no waiting for the loading window
 cp.FogRoulette.FADE = False
 
+if os.path.basename(sys.argv[0]) != "test_sound.py":
+    def no_warmup(sound):
+        """Instead of SoundFx.warmup: only test_sound.py needs the real sounds. On Windows every
+        start of the app would calculate and write all of them again, for several seconds."""
+        sound.warm_total = sound.warm_done = 1
+        sound.ready.set()
+    cp.sound.SoundFx.warmup = no_warmup
+
 DATA = os.path.join(TMP, "pictures")
 IMAGE_ENDINGS = (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp")
 RED, GREEN, BLUE, GOLD, PURPLE, DARK = ((200, 40, 40), (40, 160, 60), (40, 70, 200),

@@ -334,7 +334,9 @@ class ListsMixin:
 
     def after_membership_change(self, lid):
         """Saves and redraws after a list's members changed. The grid and the Excluded window
-        only need redrawing when the changed list is the open one."""
+        only need redrawing when the changed list is the open one. The Undo bar goes: it could
+        bring back a character that is not in the list any more."""
+        self.hide_undo()
         self.save_state()
         if lid == self.active_list:
             self.rebuild_active()

@@ -183,6 +183,109 @@ class Checkpoint(unittest.TestCase):
         self.assertEqual(len(app.grid_canvas.find_withtag("drop")), 2)
         self.assertTrue(h.wait_until(app, lambda: not app.grid_canvas.find_withtag("drop"), 4))
 
+    def test_matchpoint_required(self):
+        app, mode = self.app, self.mode
+        self.win(1)
+        mode.set_match_required(True)
+        self.assertEqual(self.done(), [1], "completed ones stay")
+        for played in (["partial_win"], ["partial_win", "partial_win"]):
+            self.win(2)
+            self.assertEqual(self.played, ["won"] + played)
+        self.assertEqual((mode.wins_bar(self.c[1]), mode.wins_bar_text(2, 3)), ((2, 3), "2 / 3  Wins"))
+        self.assertEqual((mode.status_text(False), mode.card_badge(self.c[1])), ("1 / 5 to Checkpoint", "2/3"))
+        self.assertIn("(2 of 3)", app.undo_bar.text)
+        self.win(2)
+        self.assertEqual((self.done(), self.played[-1]), ([1, 2], "won"))
+        app.undo_last()
+        self.assertEqual((self.done(), mode.shown_wins(self.c[1])), ([1], 2))
+        self.win(2, 3, 4, 4)
+        before = mode.snapshot()
+        self.lose(5)
+        self.assertEqual((self.done(), mode.progress()["wins"]), ([], {}), "everything since the start")
+        self.assertIn("2 characters open again", app.undo_bar.text)
+        self.assertIn("3 wins gone", app.undo_bar.text)
+        app.undo_last()
+        self.assertEqual(mode.snapshot(), before)
+
+    def test_losses_cost_wins(self):
+        app, mode = self.app, self.mode
+        view, seen = app.portrait, []
+
+        def click():
+            """A real click on the button next to the dice."""
+            x0, y0, x1, y1 = view.short_rects["match"]
+            self.assertEqual((y0, x0 > view.short_rects["pick"][2]), (view.short_rects["pick"][1], True))
+            view.on_click(type("Event", (), {"x": (x0 + x1) // 2, "y": (y0 + y1) // 2})())
+            seen.append((mode.match_required, mode.losses_cost_wins, *mode.side_shortcut()[1:]))
+        self.assertEqual(mode.side_shortcut(), ("match", "match", False), "grey")
+        for _ in range(4):
+            click()
+        self.assertEqual(seen, [(True, False, "match", True), (True, True, "cost", True),
+                                (False, False, "match", False), (True, False, "match", True)])
+        self.assertEqual(self.played, ["match_on", "cost_on", "match_off", "match_on"])
+        click()
+        self.win(1, 1, 1, 2, 3, 3)
+        before = mode.snapshot()
+        self.lose(3)
+        self.assertEqual((self.done(), mode.shown_wins(self.c[2])), ([1], 1), "only one win")
+        self.assertIn("(1 of 3)", app.undo_bar.text)
+        app.undo_last()
+        self.assertEqual(mode.snapshot(), before)
+        self.lose(3)
+        self.lose(3)
+        self.assertEqual((self.done(), mode.progress()["wins"]), ([1], {self.c[0]: 3, self.c[1]: 1}))
+        self.lose(3)
+        self.assertEqual((self.done(), mode.progress()["wins"]), ([], {}), "at 0 wins: back to the checkpoint")
+        self.assertTrue(self.mode.settings_data()["losses_cost_wins"])
+
+    def test_matchpoint_required_with_checkpoints(self):
+        mode = self.mode
+        for _ in range(3):
+            mode.change_distance(-1)                 # 2 characters
+        mode.change_match_wins(-1)                   # 2 wins
+        mode.set_match_required(True)
+        mode.set_cost_checkpoints(True)
+        self.win(1, 1, 2)
+        self.assertEqual(mode.check["saved"], [])
+        self.win(2)
+        self.assertEqual((len(mode.check["saved"]), self.played[-1]), (1, "checkpoint"))
+        self.win(3)
+        self.lose(3)
+        self.assertEqual((self.done(), mode.progress()["wins"].get(self.c[2])), ([1, 2], None),
+                         "there was a win to lose, so the checkpoint stays")
+        self.assertEqual(mode.shown_wins(self.c[0]), 2)
+        self.lose(3)
+        self.assertEqual((self.done(), mode.progress()["wins"]), ([], {}), "now the checkpoint")
+
+    def test_matchpoint_required_changed_during_a_run_and_kept(self):
+        app, mode = self.app, self.mode
+        app.settings_tab = "gameplay"
+        app.open_settings()
+        h.pump(app, 5)
+        app.mode_widgets["checkpoint", "match_required"].command()
+        self.assertTrue(mode.match_required)
+        app.settings_win.destroy()
+        self.win(1, 1, 2)
+        lid = app.active_list
+        self.assertEqual(h.read_run(lid, "Checkpoint Roulette")["wins"], {self.c[0]: 2, self.c[1]: 1})
+        mode.change_match_wins(-1)
+        mode.opened()                                # as when Settings closes
+        self.assertEqual(self.done(), [1])
+        self.assertEqual(mode.check["risk"], [self.c[0]])
+        h.close(app)
+        self.open()
+        mode = self.mode
+        self.assertEqual((mode.match_required, mode.match_wins, self.done()), (True, 2, [1]))
+        self.assertEqual(mode.shown_wins(self.c[1]), 1)
+        mode.set_match_required(False)
+        self.assertIsNone(mode.card_badge(self.c[1]))
+        self.win(2)
+        self.assertEqual(self.done(), [1, 2], "off: one win is enough")
+        mode.set_match_required(True)
+        h.select(self.app, self.c[1])
+        mode.complete_action()                       # Undo Won
+        self.assertEqual((self.done(), mode.shown_wins(self.c[1])), ([1], 1))
+
     def test_animation_chosen_in_settings(self):
         app = self.app
         self.assertEqual(app.checkpoint_animation, "flag", "the default")

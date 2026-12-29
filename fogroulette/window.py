@@ -219,7 +219,7 @@ class WindowMixin:
     def apply_initial_window(self):
         """Puts the window where it was at the end of the last run, or applies the start
         preset when nothing was saved. Called once from FogRoulette.__init__ (after
-        load_state, which fills self.saved_window and self.start_preset)."""
+        load_look, which fills self.saved_window and self.start_preset)."""
         g = self.saved_window
         if g:
             self.place_window(g["w"], g["h"], g["x"], g["y"])
@@ -284,9 +284,12 @@ class WindowMixin:
         if self.is_zoomed():
             return "maximized"
         size = (self.winfo_width(), self.winfo_height())
+        _, _, aw, ah = self.work_area()             # apply_preset stays inside it too
         for key, _ in WINDOW_SIZES:
-            if key != "maximized" and self.preset_size(key) == size:
-                return key
+            if key != "maximized":
+                w, h = self.preset_size(key)
+                if (min(w, aw), min(h, ah)) == size:
+                    return key
         return None
 
     def update_size_buttons(self):
@@ -647,6 +650,8 @@ class WindowMixin:
             self.spawn_process(cmd, env)
         except Exception as err:
             log_error("The app could not restart itself", err)
+            if self.instance is not None:
+                self.instance.acquire()          # this copy stays the only one
             self.ask("Restart", "The app could not restart itself. Please close it and start "
                                 "it again to apply the change.")
             return

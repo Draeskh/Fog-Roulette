@@ -26,7 +26,7 @@ MAIN PARTS (in the order they appear)
    clear_log, update_log_card.
 5. Backup & Restore: backup_dialog, backup_data, restore_dialog, apply_backup.
 The saved state also holds the font choice (font_family, font_bold; applied at start-up
-only) and the run history (history: finished runs, see end_run in roulette.py).
+only). The Statistics are in files of their own (history.py).
 
 THE FILES ON DISK (paths come from config.py; APP_DIR is the folder FogRoulette in %APPDATA%)
 - state.json       the saved state. It is written "safely" by config.write_json_safely:
@@ -65,7 +65,7 @@ import shutil
 import time
 import tkinter as tk
 from tkinter import filedialog
-from .config import (checked_check, APP_DIR, BACKUP_MARKER, BACKUP_STATE, BACKUP_VERSION, BEFORE_RESTORE,
+from .config import (checked_check, good_time, newest_id_files, read_json_file, APP_DIR, BACKUP_MARKER, BACKUP_STATE, BACKUP_VERSION, BEFORE_RESTORE,
                      BUILTIN_PREFIXES, CUSTOM_ICON, DISABLED_TEXT, LOG_FILE, MAIN_LIST, SORT_MODES,
                      SOUND_FILE, STATE_FILE, STATE_FORMAT,
                      LISTS_DIR, WINDOW_SIZES, id_file_path, id_files, id_of_file, log_error,
@@ -85,24 +85,37 @@ class StateMixin:
     All methods use `self`, the one main window (see "What a mixin is" at the top of the file).
     """
 
-    def load_state(self):
-        """Loads the saved state at start-up.
-
-        Called once by FogRoulette.__init__ (app.py), before the window's widgets exist and
-        before the images are scanned. Steps: read state.json (or its backup copy); if it is
-        from before STATE_FORMAT (no character and location ids yet), move the old files
-        aside and start clean (move_old_data in config.py; app.py tells the user once).
-        Then read the characters, locations and sound settings from their own files, put the values into the
-        app, read the history and make sure every resource location has its own list.
+    def load_look(self):
+        """The first part of loading, before the loading window can appear: reads state.json (or
+        its backup copy) into self.state_data and takes over what the windows need at once
+        (apply_look): font, icon, frame, size and position. Data from before STATE_FORMAT (no
+        character and location ids yet) is moved aside, and the app starts clean
+        (move_old_data in config.py; app.py tells the user once).
         """
         move_renamed_folders()                   # folders renamed in 0.1.2 (config.py)
         data = self.read_state_file()
         if data is not None and data.get("format") != STATE_FORMAT:
             self.old_data_moved = move_old_data()
             data = None
+        self.state_data = data
+        if data is not None:
+            try:
+                self.apply_look(data)
+            except Exception as err:             # (as in apply_state)
+                log_error("Part of the settings could not be read", err)
+
+    def load_state(self):
+        """Loads everything else at start-up, while the loading window shows each step.
+
+        Called once by FogRoulette.__init__ (app.py) after load_look, before the window's widgets
+        exist and before the images are scanned. Steps: read the characters, locations and sound settings from their own files, put the values into the
+        app, read the history and make sure every resource location has its own list.
+        """
+        data, self.state_data = self.state_data, None
         move_into_gamemodes(self.modes["roulette"].name)    # saves and statistics before 0.1.6
         self.load_registry()                     # the characters (characters.py)
-        where = self.read_location_files((data or {}).get("location_order"))   # locations.py
+        where = self.read_location_files((data or {}).get("location_order"),       # locations.py
+                                         (data or {}).get("location_copy"))
         if data is None and (where["locations"] or id_files(LISTS_DIR)):
             data = {}                # state.json is lost, but locations and lists are still there
         if data is not None:                 # None = first start
@@ -110,6 +123,7 @@ class StateMixin:
                 data = {**data, **where}
             if "sound_enabled" not in data:  # (before version 0.1.4 also in state.json)
                 data = {**data, **self.read_sound_file()}
+            self.loading_step(0.12, "Reading lists\u2026")
             self.apply_state(data)
             if "styles" in data:             # moved from state.json into the character files
                 self.registry_dirty = set(self.registry)
@@ -151,20 +165,8 @@ class StateMixin:
         """sound.json in the form apply_state understands (the same as in a backup, see
         sound_state). A missing file means the defaults; a damaged one too, but it is kept as
         ".damaged" and reported in the problem log."""
-        try:
-            with open(SOUND_FILE, "r", encoding="utf-8-sig") as f:
-                data = json.load(f)
-            if not isinstance(data, dict):
-                raise ValueError("not a sound settings file")
-        except FileNotFoundError:
-            return {}
-        except (OSError, ValueError) as err:
-            log_error("sound.json could not be read", err)
-            if isinstance(err, ValueError):
-                try:
-                    os.replace(SOUND_FILE, SOUND_FILE + ".damaged")
-                except OSError:
-                    pass
+        data = read_json_file(SOUND_FILE, "sound.json")
+        if data is None:
             return {}
         sounds = data.get("sounds")
         sounds = {e: v for e, v in (sounds.items() if isinstance(sounds, dict) else ())
@@ -196,7 +198,7 @@ class StateMixin:
                 # which Notepad adds when somebody edits and saves the file by hand.
                 with open(path, "r", encoding="utf-8-sig") as f:
                     data = json.load(f)
-                if not isinstance(data, dict):
+                if not isinstance(data, dict) or not data:
                     raise ValueError("this is not a settings file")
                 if path == BACKUP_STATE:
                     self.used_backup = True
@@ -238,13 +240,9 @@ class StateMixin:
                 if isinstance(p, str) and p and self.norm_path(p) not in seen:
                     seen.add(self.norm_path(p))
                     self.folders.append(os.path.normpath(p))
-            self.frame_pref = bool(data.get("custom_frame", True))
+            self.apply_look(data, window)
             # The lists need self.folders, so this must stay below the folder loop above.
             self.load_lists(data)
-            icon = data.get("icon")
-            # Only accept a known icon preset, or "custom" while the user's own picture exists.
-            if icon in {k for k, *_ in ICON_PRESETS} or (icon == "custom" and os.path.exists(CUSTOM_ICON)):
-                self.icon_choice = icon
             # Every gamemode reads its own settings. Before version 0.1.6 there was only
             # Roulette, and its settings were directly in the state.
             saved = data.get("gamemodes") if isinstance(data.get("gamemodes"), dict) else {"roulette": data}
@@ -253,16 +251,6 @@ class StateMixin:
             self.mode = self.modes.get(data.get("gamemode"), self.modes["roulette"])
             if isinstance(data.get("headline"), str):
                 self.headline = data["headline"][:HEADLINE_MAX]
-            # The font choice (Settings > Appearance > Font). Only at start-up (window=True) is
-            # it also copied into theme.py, where font() reads it: the window is not built yet,
-            # so every widget gets the saved font. A restored backup changes the setting only;
-            # the Font card then offers a restart.
-            fam = data.get("font_family")
-            if isinstance(fam, str) and fam.strip():
-                self.font_family = fam.strip()[:60]
-            self.font_bold = bool(data.get("font_bold", theme.DEFAULT_FONT_BOLD))
-            if window:
-                theme.FONT_FAMILY, theme.FONT_BOLD = self.font_family, self.font_bold
             self.history_enabled = bool(data.get("history_enabled", True))
             self.tags_doublets = bool(data.get("tags_doublets", True))      # characters.py
             self.file_numbers = bool(data.get("file_numbers", False))       # grid.py
@@ -308,24 +296,44 @@ class StateMixin:
                 self.sound.volume = max(0, min(100, int(data.get("sound_volume", 60))))  # percent
             except (TypeError, ValueError):
                 pass
-            w = data.get("window") if window else None
-            if isinstance(w, dict):
-                try:
-                    self.saved_window = {"w": int(w["w"]), "h": int(w["h"]),
-                                         "x": int(w["x"]), "y": int(w["y"]),
-                                         "zoomed": bool(w.get("zoomed"))}
-                    # A tiny size means the saved value is broken (window_state in window.py
-                    # uses the same limits): ignore it and use the default size.
-                    if self.saved_window["w"] < 200 or self.saved_window["h"] < 150:
-                        self.saved_window = None
-                except (KeyError, TypeError, ValueError):
-                    self.saved_window = None
-            elif window and data.get("window_size") in dict(WINDOW_SIZES):   # older versions
-                self.start_preset = data["window_size"]
         except Exception as err:
             # Deliberately broad: a strange settings file must never stop the app from
             # starting. Whatever was read before the problem stays applied.
             log_error("Part of the settings could not be read", err)
+
+    def apply_look(self, data, window=True):
+        """The part of apply_state that decides how the windows look: frame, icon, font, size and
+        position. At start-up it comes first of all (load_look). window: see apply_state."""
+        self.frame_pref = bool(data.get("custom_frame", True))
+        icon = data.get("icon")
+        # Only accept a known icon preset, or "custom" while the user's own picture exists.
+        if icon in [k for k, *_ in ICON_PRESETS] or (icon == "custom" and os.path.exists(CUSTOM_ICON)):
+            self.icon_choice = icon
+        # The font choice (Settings > Appearance > Font). Only at start-up (window=True) is
+        # it also copied into theme.py, where font() reads it: the window is not built yet,
+        # so every widget gets the saved font. A restored backup changes the setting only;
+        # the Font card then offers a restart.
+        fam = data.get("font_family")
+        if isinstance(fam, str) and fam.strip():
+            self.font_family = fam.strip()[:60]
+        self.font_bold = bool(data.get("font_bold", theme.DEFAULT_FONT_BOLD))
+        if not window:
+            return
+        theme.FONT_FAMILY, theme.FONT_BOLD = self.font_family, self.font_bold
+        w = data.get("window")
+        if isinstance(w, dict):
+            try:
+                self.saved_window = {"w": int(w["w"]), "h": int(w["h"]),
+                                     "x": int(w["x"]), "y": int(w["y"]),
+                                     "zoomed": bool(w.get("zoomed"))}
+                # A tiny size means the saved value is broken (window_state in window.py
+                # uses the same limits): ignore it and use the default size.
+                if self.saved_window["w"] < 200 or self.saved_window["h"] < 150:
+                    self.saved_window = None
+            except (KeyError, TypeError, ValueError, OverflowError):
+                self.saved_window = None
+        elif data.get("window_size") in [k for k, _ in WINDOW_SIZES]:        # older versions
+            self.start_preset = data["window_size"]
 
     def state_dict(self):
         """Everything that is saved in state.json: the settings, the order of the lists and
@@ -340,6 +348,12 @@ class StateMixin:
                 # only the order of the ones you added.
                 "location_order": [self.loc_ids[self.canon(p)] for p in self.folders
                                    if self.canon(p) in self.loc_ids],
+                # ... and a copy of what a location cannot do without, used when its own file
+                # is damaged (read_location_files): then its list and progress stay.
+                "location_copy": {i: {"key": k, "added": self.location_data(i)["added"],
+                                      "disabled": i in self.disabled_locs,
+                                      "title": self.location_data(i)["title"]}
+                                  for i, k in sorted(self.loc_keys.items())},
                 # The lists themselves are in their own files (save_lists); here only their
                 # order and which one is open.
                 "list_order": list(self.list_order),
@@ -420,25 +434,26 @@ class StateMixin:
             self.lists_written[lid] = (path, text)
         if tidy:
             for f in id_files(LISTS_DIR):              # a list was removed: its file goes too
-                if id_of_file(f) not in self.lists:
+                if id_of_file(f) not in self.lists and id_of_file(f) not in self.lists_kept:
                     os.remove(f)
             self.lists_written = {k: v for k, v in self.lists_written.items() if k in self.lists}
 
     def read_list_files(self, order):
         """The saved lists from LISTS_DIR as entries for load_lists, in the saved order
         (order = state.json's "list_order"; lists missing from it come last, by name). A
-        damaged file is logged and skipped - the other lists still load."""
+        damaged file is logged and set aside (read_json_file) - the other lists still load.
+        Files that could not be read or used are remembered in self.lists_kept, so save_lists
+        does not delete them."""
         entries = []
-        for path in id_files(LISTS_DIR):
-            try:
-                with open(path, "r", encoding="utf-8-sig") as f:
-                    entry = json.load(f)
-            except (OSError, ValueError) as err:
-                log_error(f"The list file {os.path.basename(path)} could not be read", err)
-                continue
-            if isinstance(entry, dict) and entry.get("id") == id_of_file(path):
+        for path in newest_id_files(LISTS_DIR)[0]:
+            lid = id_of_file(path)
+            self.lists_kept.add(lid)             # until load_lists has taken it over
+            entry = read_json_file(path, f"The list file {os.path.basename(path)}",
+                                   lambda d, i=lid: d.get("id") == i)
+            if entry is not None:
                 entries.append(entry)
-        rank = {lid: i for i, lid in enumerate(order if isinstance(order, list) else [])}
+        rank = {lid: i for i, lid in enumerate(order if isinstance(order, list) else [])
+                if isinstance(lid, str)}
         entries.sort(key=lambda e: (rank.get(e["id"], len(rank)), str(e.get("name", "")).lower()))
         return entries
 
@@ -464,7 +479,7 @@ class StateMixin:
             self.keep_backup()
             write_json_safely(STATE_FILE, data)
             self.save_failed = False             # it works again: report the next failure anew
-        except (OSError, ValueError) as err:
+        except (OSError, ValueError, ArithmeticError) as err:
             # OSError: e.g. disk full, no permission, or a file locked by another program.
             if self.save_failed:            # already reported: no new message on every click
                 return
@@ -497,7 +512,8 @@ class StateMixin:
         """Rebuilds the lists (with their progress) from saved data. Called by apply_state.
 
         Rules:
-        - "All Characters" (MAIN_LIST) always exists already; only its progress is loaded.
+        - "All Characters" (MAIN_LIST) always exists already; only its progress and excluded
+          characters are loaded.
         - A resource location's list refers to its location by id ("folder"). It is only kept
           while that location is still known: a built-in zip is always kept, a folder or zip
           of the user's must be in self.folders. Lists of locations that are gone are skipped.
@@ -535,9 +551,13 @@ class StateMixin:
                     self.list_order.append(lid)
                 else:
                     continue
+                self.lists_kept.discard(lid)
                 target["archived"] = names(entry.get("archived"))
                 for key in self.modes:
-                    self.load_progress(progress_of(target, key), entry, key, runs.get((key, lid)))
+                    try:
+                        self.load_progress(progress_of(target, key), entry, key, runs.get((key, lid)))
+                    except Exception as err:     # strange data in one list must not stop the others
+                        log_error(f"Part of the progress of \u201c{target['name']}\u201d could not be read", err)
         if data.get("active_list") in self.lists:
             self.active_list = data["active_list"]
 
@@ -563,7 +583,7 @@ class StateMixin:
                         if isinstance(n, int) and not isinstance(n, bool) and n > 0}
         try:
             prog["lost"] = max(0, int(saved.get("lost") or 0))       # lives lost so far
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             prog["lost"] = 0
         cur = entry.get("current")
         if isinstance(cur, dict):
@@ -571,9 +591,7 @@ class StateMixin:
         elif key != "roulette":
             cur = None                           # (one id: before the gamemodes)
         prog["current"] = cur if isinstance(cur, str) else None
-        start = saved.get("run_start")
-        prog["run_start"] = (float(start) if isinstance(start, (int, float))
-                             and not isinstance(start, bool) else None)
+        prog["run_start"] = good_time(saved.get("run_start"))
 
     def list_members(self, lid=None):
         """The characters that belong to a list (the main list has them all).
@@ -731,8 +749,7 @@ class StateMixin:
             # (and with it the grab that blocks the main window): bring it back right away,
             # and once more 150 ms later, because Windows sometimes reorders windows a moment
             # after the file dialog has closed.
-            self.reclaim_modal(parent)
-            self.after(150, lambda: self.reclaim_modal(parent))
+            self.reclaim_after_chooser(parent)
         if not path:                                     # the user pressed Cancel
             return
         data = self.backup_data()
@@ -810,8 +827,7 @@ class StateMixin:
                 filetypes=[("Fog Roulette Backup", "*.json"), ("All Files", "*.*")])
         finally:
             self.native_dialog_open = False
-            self.reclaim_modal(parent)                   # see backup_dialog for the 150 ms
-            self.after(150, lambda: self.reclaim_modal(parent))
+            self.reclaim_after_chooser(parent)                   # see backup_dialog for the 150 ms
         if not path:
             return
         try:
@@ -892,11 +908,12 @@ class StateMixin:
                         f.write(base64.b64decode(text))
                 except (OSError, ValueError) as err:
                     log_error("A sound file from the backup could not be written", err)
+        self.hide_undo()                                 # (it belongs to what was there before)
         # Must happen before apply_state: apply_state adds to these instead of replacing them.
         self.folders = []                                # start from an empty app, then fill it
         self.lists = {MAIN_LIST: new_list_data("All Characters", None)}
         self.list_order = [MAIN_LIST]
-        self.lists_written = {}                          # save_lists writes every list anew
+        self.lists_written, self.lists_kept = {}, set()  # save_lists writes every list anew
         self.active_list = MAIN_LIST
         self.styles = {}
         self.loc_ids, self.loc_keys = {}, {}             # filled again by apply_state
@@ -912,6 +929,7 @@ class StateMixin:
         self.ensure_folder_lists()
         self.apply_icon()
         self.apply_headline()
+        self.show_mode_panel()                           # the backup may have another gamemode open
         self.scan_folder()
         self.refresh_all()
         self.save_state()

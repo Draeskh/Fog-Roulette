@@ -46,12 +46,13 @@ MAIN PARTS (in the order they appear)
 2. The files: run_data, save_runs, read_current_runs, past_runs, restore_saves,
    delete_saves, replace_char_in_saves.
 """
+import copy
 import json
 import os
 import random
 import time
-from .config import (SAVES_DIR, checked_check, id_file_path, id_files, id_folder, id_folders, id_of_file, log_error,
-                     safe_name, swap_in_check, write_json_safely)
+from .config import (SAVES_DIR, checked_check, good_time, id_file_path, id_files, id_folder, id_folders, id_of_file, log_error,
+                     read_json_file, safe_name, swap_in_check, write_json_safely)
 
 MATCHES_MAX = 5000       # a run keeps at most this many matches (the oldest are dropped)
 
@@ -77,6 +78,8 @@ class SavesMixin:
         the gamemode (roulette.py: mark_completed and lose_life), which saves afterwards.
         Returns the match, so Undo can take back exactly this one."""
         run = self.open_run(mode, self.active_list)
+        if run["result"] == "won":           # played on, because there are open characters again
+            run["result"] = run["end"] = None
         match = {"char": name, "name": self.label_name(name), "result": result, "t": time.time()}
         run["matches"].append(match)
         del run["matches"][:-MATCHES_MAX]
@@ -101,16 +104,19 @@ class SavesMixin:
     def close_run(self, mode, lid):
         """Ends the run of list lid for good (Reset): its file becomes a past run, and the
         next match begins a new one. Called by reset_run (roulette.py) before the completed
-        characters and lives are cleared. A failure only goes to the problem log."""
+        characters and lives are cleared. A failure goes to the problem log and is tried again
+        with the next save: the file would still say that this run is going on."""
         prog = mode.progress(lid)
         run = prog["run"]
         if run is None:
             return
         run["result"], run["end"] = run["result"] or "reset", run["end"] or time.time()
+        data = copy.deepcopy(self.run_data(mode, lid, "past"))
         try:
-            self.write_run(mode, lid, self.run_data(mode, lid, "past"))
-        except (OSError, ValueError) as err:
+            self.write_run(mode, lid, data)
+        except (OSError, ValueError, ArithmeticError) as err:
             log_error("Saving a finished run failed", err)
+            self.runs_waiting.append((mode, lid, data))      # save_runs tries it again
         self.saves_written.pop((mode.key, lid), None)
         prog["run"] = None
 
@@ -148,7 +154,7 @@ class SavesMixin:
                 "running_since": prog["run_start"] if status == "current" else None,
                 "completed": sorted(prog["completed"]), "total": run["total"],
                 "lost": prog["lost"], "lives": run["lives"], "matches": run["matches"]}
-        if mode.wins_needed:
+        if mode.wins_needed or prog["wins"]:
             data.update(wins=dict(prog["wins"]), wins_needed=mode.wins_needed)
         if mode.checkpoints:
             data["check"] = prog["check"]
@@ -159,6 +165,11 @@ class SavesMixin:
         save_state (state.py), before the list files. self.saves_written remembers each file's
         path and text, so a click writes one small file. A run that Undo made empty again loses
         its file. Raises OSError/ValueError like save_state expects."""
+        while self.runs_waiting:                 # (raises when it fails again; then it stays in here)
+            mode, lid, data = self.runs_waiting[0]
+            if lid in self.lists:
+                self.write_run(mode, lid, data)
+            del self.runs_waiting[0]
         for mode in self.modes.values():
             folders = id_folders(self.saves_folder(mode))
             for lid, lst in self.lists.items():
@@ -169,7 +180,7 @@ class SavesMixin:
                     self.open_run(mode, lid, prog["run_start"])  # progress from before the saves
                 run, old = prog["run"], self.saves_written.get(key)
                 if run and not (run["matches"] or prog["completed"] or prog["wins"] or prog["lost"]):
-                    run = prog["run"] = None                     # everything was undone
+                    run = prog["run"] = prog["run_start"] = None      # everything was undone
                 if run is None:
                     if old:
                         self.remove_run_file(mode, lid)
@@ -197,34 +208,35 @@ class SavesMixin:
     def read_run_file(path):
         """One save file as a dict, or None. A damaged file is kept as ".damaged" and reported
         in the problem log."""
-        try:
-            with open(path, "r", encoding="utf-8-sig") as f:
-                data = json.load(f)
-            if (not isinstance(data, dict) or data.get("id") != id_of_file(path)
-                    or not isinstance(data.get("start"), (int, float))
-                    or not isinstance(data.get("matches"), list)):
-                raise ValueError("not a save file")
-            return data
-        except (OSError, ValueError) as err:
-            log_error(f"The save file {os.path.basename(path)} could not be read", err)
-            if isinstance(err, ValueError):
-                try:
-                    os.replace(path, path + ".damaged")
-                except OSError:
-                    pass
-            return None
+        data = read_json_file(path, f"The save file {os.path.basename(path)}",
+                              lambda d: d.get("id") == id_of_file(path)
+                              and isinstance(d.get("matches"), list))
+        if data is not None and good_time(data.get("start")) is None:
+            # A strange start (edited by hand) must not cost the progress: another guess.
+            data["start"] = good_time(data.get("running_since")) or time.time()
+        return data
 
     def read_current_runs(self):
         """{(gamemode key, list id): progress} of every current run, read at start-up. progress
-        has the form load_lists (state.py) understands: "completed", "wins", "lost", "run_start" and
-        "run"."""
+        has the form load_lists (state.py) understands: "completed", "wins", "lost", "check",
+        "run_start" and "run". There should be one per list; older ones become past runs."""
         runs = {}
-        for mode in self.modes.values():
+        for i, mode in enumerate(self.modes.values()):
+            self.loading_step(0.13 + 0.01 * i, f"Reading save files\u2026  {i + 1} / {len(self.modes)}"
+                                               f"  \u00b7  {mode.name}")
             for lid, folder in id_folders(self.saves_folder(mode)).items():
                 found = [(d["start"], p, d) for p in id_files(folder)
                          for d in [self.read_run_file(p)] if d and d.get("status") == "current"]
                 if found:                            # normally exactly one; else the newest
-                    _, path, data = max(found, key=lambda f: f[0])
+                    found.sort(key=lambda f: f[0])
+                    _, path, data = found.pop()
+                    for _start, old_path, old in found:      # left behind by a crash: they are over
+                        old.update(status="past", result=old.get("result") or "reset",
+                                   end=good_time(old.get("end")) or time.time(), running_since=None)
+                        try:
+                            write_json_safely(old_path, old)
+                        except (OSError, ValueError) as err:
+                            log_error("An older save file could not be updated", err)
                     key = (mode.key, lid)
                     runs[key] = {"completed": data.get("completed"), "wins": data.get("wins"), "lost": data.get("lost"),
                                  "check": data.get("check"),
@@ -237,11 +249,11 @@ class SavesMixin:
         """The "run" dict for a list, made from saved data (a save file or a backup); None
         when it does not look right."""
         if not isinstance(data, dict) or not isinstance(data.get("id"), str) \
-                or not isinstance(data.get("start"), (int, float)):
+                or good_time(data.get("start")) is None:
             return None
         matches = data.get("matches")
         return {"id": data["id"], "start": data["start"],
-                "end": data["end"] if isinstance(data.get("end"), (int, float)) else None,
+                "end": good_time(data.get("end")),
                 "result": data["result"] if data.get("result") in ("won", "lost") else None,
                 "total": data.get("total"), "lives": data.get("lives"),
                 "matches": [dict(m) for m in (matches if isinstance(matches, list) else [])
@@ -304,9 +316,13 @@ class SavesMixin:
                     data = self.read_run_file(path)
                     if not data or data.get("status") != "past" or old not in json.dumps(data):
                         continue
-                    data["completed"] = [new if c == old else c for c in data.get("completed") or []]
-                    if isinstance(data.get("wins"), dict) and old in data["wins"]:
-                        data["wins"][new] = data["wins"].pop(old)
+                    done = data.get("completed")
+                    data["completed"] = list(dict.fromkeys(new if c == old else c for c in (
+                        done if isinstance(done, list) else []) if isinstance(c, str)))
+                    wins = data.get("wins")
+                    if isinstance(wins, dict) and old in wins:       # the wins of both together
+                        both = [n for n in (wins.pop(old), wins.get(new)) if isinstance(n, int)]
+                        wins[new] = sum(both)
                     if isinstance(data.get("check"), dict):
                         data["check"] = checked_check(data["check"], set(data["completed"]) | {old})
                         swap_in_check(data["check"], old, new)

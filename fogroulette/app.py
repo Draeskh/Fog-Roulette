@@ -54,7 +54,8 @@ from .theme import ACCENT, ACCENT2, BG, BORDER, CARD, DEFAULT_HEADLINE, DIM, HEA
 from .graphics import DEFAULT_ICON, gradient_strip
 from .images import ImageStore
 from .sound import SoundFx
-from .widgets import DotsButton, FitFonts, PortraitView, RoundButton, Splash, TitleBar, UndoBar
+from .portrait import PortraitView
+from .widgets import DotsButton, FitFonts, MeasuredFont, RoundButton, Splash, TitleBar, UndoBar
 from . import theme
 from .animations import CHOICES
 from .gamemodes import ModesMixin
@@ -74,13 +75,13 @@ from .saves import SavesMixin
 from .characters import CharactersMixin
 
 
-# The mixins are listed before tk.Tk on purpose: Python looks up a method in the classes from
-# left to right, so a mixin method wins over a tk.Tk method with the same name.
 # Every gamemode, in the order of the drop-down; the first one is open at the first start. How to
 # add one is explained in gamemodes.py.
 GAMEMODES = [Roulette, Matchpoint, Checkpoint]
 
 
+# The mixins are listed before tk.Tk on purpose: Python looks up a method in the classes from
+# left to right, so a mixin method wins over a tk.Tk method with the same name.
 class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixin,
                   LocationsMixin, CharactersMixin, ListsMixin, GameMixin, SavesMixin,
                   HistoryMixin, ModesMixin, tk.Tk):
@@ -121,7 +122,7 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
     @current.setter
     def current(self, value):
         """Sets the selected character of the open list in the open gamemode."""
-        self.mode.progress()["current"] = value
+        self.mode.select(value)
 
     # These four switches are class attributes, so tests can change them (tests/helpers.py
     # sets SPLASH_MIN = 0 and FADE = False) before creating the window. Splash.tick in
@@ -141,9 +142,9 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         1. DPI awareness, then tk.Tk is created (hidden when the loading window is used).
         2. The screen scale (theme.SCALE) is measured, so px() works from here on.
         3. Every attribute is given a starting value (the mixins expect them to exist).
-        4. load_state() reads the saved settings; they decide the frame mode and window size.
-        5. The window is placed, the loading window appears, the UI is built, the folders
-           are scanned (which starts the picture workers), and the grid is drawn.
+        4. load_look() reads the saved settings; they decide the frame mode and window size.
+           The window is placed and the loading window appears.
+        5. load_state() reads everything else, the UI is built, the folders are scanned (which starts the picture workers), and the grid is drawn.
         6. Keyboard and mouse bindings are added.
         When the loading window is used, the main window stays hidden until finish_loading().
         """
@@ -160,7 +161,7 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         # now, on the main thread, before a new Tk exists (see destroy for the reason).
         gc.collect()                         # (see destroy: clean up only on the main thread)
         # The bundled Roboto font must be loaded before Tk starts, so Tk knows the family.
-        # The font choice starts at the default each time (load_state below sets the saved one).
+        # The font choice starts at the default each time (load_look below sets the saved one).
         theme.register_bundled_fonts()
         theme.FONT_FAMILY, theme.FONT_BOLD = theme.DEFAULT_FONT_FAMILY, theme.DEFAULT_FONT_BOLD
         super().__init__()
@@ -201,7 +202,7 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         style.map("Dark.Vertical.TScrollbar", background=[("active", DIM)])
 
         # ---- Starting values for every attribute. The mixin files read and change these, so
-        # they must all exist before load_state() and build_ui() run. "None" usually means
+        # they must all exist before load_look() and build_ui() run. "None" usually means
         # "that window/widget is not open/built yet". Names ending in _job hold an after() id
         # (a waiting timer) so it can be cancelled; names ending in _refs keep PhotoImages
         # alive (see the module docstring).
@@ -228,6 +229,10 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         self.loc_skipped = {}               # location key -> files skipped (wrong name format)
         # Permanent ids (locations.py): canon(location key) -> location id, and back
         self.loc_ids, self.loc_keys = {}, {}
+        # Files that are there but could not be read or used at the start; nothing may delete or
+        # overwrite them: ids of lists (state.py), {(gamemode, list id): path} (history.py)
+        self.lists_kept, self.history_unread = set(), {}
+        self.runs_waiting = []              # finished runs whose file could not be written (saves.py)
         # Character ids (characters.py): location id -> saved characters, which locations
         # changed and must be saved, character id -> its location id, images that wait for
         # the same-name question, location id -> characters without an image, the location
@@ -303,7 +308,7 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         self.error_shown = False            # a problem notice was already shown this run
         self.log_label, self.log_buttons = None, None
         self.rescan_label, self.rescan_job = None, None
-        self.sound_toggle = None
+        self.sound_toggle = self.sound_test = None
         self.volume_label = None
         self.volume_slider = None
         self.settings_canvas = None
@@ -366,13 +371,13 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         # The Undo bar after Won!, Exclude and Lost! (game.py): the widget, what Undo would do,
         # and the timer that hides it again.
         self.undo_bar, self.undo_action, self.undo_job = None, None, None
-        # settings (Gameplay > Undo): the bar on/off and how many seconds it stays
         # The animations of the portrait (keys of animations.py), chosen in Settings
         self.select_animation = CHOICES["select"][1]
         self.complete_animation = CHOICES["complete"][1]
         self.lost_animation = CHOICES["lost"][1]
         self.checkpoint_animation = CHOICES["checkpoint"][1]
         self.progress_animation = CHOICES["progress"][1]        # the ticks on the cards
+        # settings (Gameplay > Undo): the bar on/off and how many seconds it stays
         self.undo_enabled, self.undo_seconds = True, 6
         self.undo_toggle = self.undo_label = self.undo_slider = None    # their Settings widgets
         self.sound_group_widgets = {}       # the Sound tab's group cards (settings.py)
@@ -403,20 +408,19 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         self.history_button = None          # the Statistics button next to Excluded
 
         # ---- Settings from the last run. Everything below depends on them (frame mode,
-        # window size and position, icon...), so load_state must stay first.
-        self.load_state()
-        # Fonts used to measure text (list button, grid names). Made after load_state, because
+        # window size and position, icon...), so load_look must stay first.
+        self.state_data = None              # state.json between load_look and load_state (state.py)
+        self.load_look()
+        # Fonts used to measure text (list button, grid names). Made after load_look, because
         # the saved font choice is only known from here on.
         self.f_list = tkfont.Font(font=font(13, True))
         self.f_card = tkfont.Font(font=font(11))
-        self.f_tag = tkfont.Font(font=font(9, True))     # the location tag on grid cards
+        self.f_tag = MeasuredFont(font=font(9, True))     # the location tag on grid cards
         # The frame mode is read only here, at start-up: it cannot change while the window
         # exists, which is why the setting says "applies on restart".
         self.frameless = self.frame_pref
         if self.frameless:
             self.overrideredirect(True)     # no Windows border; the app draws its own title bar
-        # Starts preparing the sounds in a background thread (sound.ready is set when done).
-        self.sound.warmup()
         self.apply_icon()
         # Size and position (needs the settings and the frame mode, so after both).
         self.apply_initial_window()
@@ -427,6 +431,9 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         # Stage numbers move the loading bar (see loading_state). Each set_stage also redraws
         # the loading window once, because the main loop is not running yet.
         self.set_stage(1)
+        self.load_state()                   # lists, progress, statistics ... step by step
+        # Starts preparing the sounds in a background thread (sound.ready is set when done).
+        self.sound.warmup()
         self.set_stage(2)
         self.build_ui()
         self.set_stage(3)
@@ -446,8 +453,9 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         self.bind("<Control-f>", lambda e: self.search_entry.focus_set())
         self.bind("<Control-F>", lambda e: self.search_entry.focus_set())
         # Ctrl+Z undoes the step the Undo bar offers (both letter cases: with Caps Lock on).
-        self.bind("<Control-z>", self.undo_last)
-        self.bind("<Control-Z>", self.undo_last)
+        # Not in a text box: there it belongs to the text.
+        for key in ("<Control-z>", "<Control-Z>"):
+            self.bind(key, lambda e: None if isinstance(e.widget, tk.Entry) else self.undo_last(e))
         # The window's own close button (and Alt+F4) calls on_close, which saves first.
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.bind("<Configure>", self.on_root_configure)
@@ -570,7 +578,9 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         # As high as the list button on the right, so the two drop-downs are in one row.
         self.mode_button = RoundButton(left, "", self.open_mode_menu, "neutral", height=px(42), size=13)
         self.mode_button.pack(side="top", fill="x", pady=(0, px(10)))
-        for mode in self.modes.values():
+        for i, mode in enumerate(self.modes.values()):
+            self.loading_step(0.20 + 0.01 * i, f"Preparing gamemodes\u2026  {i + 1} / {len(self.modes)}"
+                                               f"  \u00b7  {mode.name}")
             mode.panel = tk.Frame(left, bg=BG)
             mode.build(mode.panel)
         self.portrait = PortraitView(left, self)
@@ -663,7 +673,9 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
 
     def loading_step(self, frac, text):
         """Shows a finer step of the start-up on the loading window (e.g. "Reading
-        locations... 2 / 5 . Killers"), with the bar at frac (0..1). Only while the loading window is open and
+        locations... 2 / 5 . Killers"), with the bar at frac (0..1). Called by load_state and what it
+        reads (characters, lists, save files, statistics), build_ui (the gamemodes) and
+        scan_folder (the locations). Only while the loading window is open and
         before stage 4 (the pictures); does nothing otherwise, so scan_folder can call it on
         every scan. Redraws once, because the main loop is not running yet."""
         if self.splash is None or self.stage >= 4:
@@ -691,16 +703,15 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         """(progress 0..1, text) for the loading bar.
 
         Called by the loading window (Splash.step in widgets.py) on every frame. Stages 0-3
-        have fixed values, refined by loading_step (each resource location by name, then
-        matching the characters). From stage 4 the bar goes from 40 % to 90 % while the grid
+        have fixed values, refined by loading_step (see there). From stage 4 the bar goes from 40 % to 90 % while the grid
         pictures load (with the name of the last one), then counts the sounds being prepared,
         then shows 100 %.
         """
         if self.stage < 4 and self.loading_detail:
             return self.loading_detail
         # "\u2026" is the "..." character.
-        early = {0: (0.04, "Starting\u2026"), 1: (0.10, "Reading settings\u2026"),
-                 2: (0.20, "Building the window\u2026"), 3: (0.32, "Reading resource locations\u2026")}
+        early = {0: (0.04, "Starting\u2026"), 1: (0.05, "Reading settings\u2026"),
+                 2: (0.20, "Building the window\u2026"), 3: (0.24, "Reading resource locations\u2026")}
         if self.stage in early:
             return early[self.stage]
         if self.thumb_done < self.thumb_total:

@@ -223,6 +223,7 @@ class Picking(unittest.TestCase):
         mode.change_distance(-3)                     # 2 characters
         h.roll(app)
         rolled = self.turn()
+        mode.lose_life()
         mode.set_completion_required(True)
         mode.set_picking("order")
         self.assertEqual(self.turn(), rolled, "the padlock keeps it")

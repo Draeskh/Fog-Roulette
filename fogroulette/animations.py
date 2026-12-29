@@ -19,7 +19,7 @@ MAIN PARTS (in the order they appear)
    TICK_EFFECTS. They are small pictures that move over the grid, not frames of a portrait.
 
 HOW IT CONNECTS
-PortraitView (widgets.py) has a Player and makes the Stage from the pictures it shows;
+PortraitView (portrait.py) has a Player and makes the Stage from the pictures it shows;
 app.animate (game.py) starts the animation the user chose. settings.py has a Player of its own
 for the preview. state.py saves the choices.
 
@@ -529,8 +529,6 @@ def beacon(st, t):
         m = Image.new("L", (256, 1))
         m.paste(half.resize((128, 1)), (0, 0))
         m.paste(half.resize((128, 1)).transpose(Image.FLIP_LEFT_RIGHT), (128, 0))
-        if m.getpixel((128, 0)) < m.getpixel((0, 0)):        # (whichever way the gradient ran)
-            m = ImageChops.invert(m)
         return m
     pulse = 1 + .12 * math.sin(t * 34)
     for wide, colour, strength in ((.95, GREEN, .5), (.5, "#8ff0c8", .75), (.17, "#ffffff", .95)):
@@ -871,6 +869,9 @@ class Player:
         except tk.TclError:                      # the window was closed
             self.key = self.job = None
             return
+        except Exception:                        # a mistake in an effect: not half a picture
+            self.stop()
+            raise                                # (into the problem log)
         self.frames += 1
         self.job = self.canvas.after(10, self.step, effect, start, seconds)
 
@@ -965,7 +966,7 @@ def ticks_fogged(badge):
 
 
 # key: (function, length in seconds)
-TICK_EFFECTS = {"fall": (ticks_fall, 1.2), "shatter": (ticks_shatter, 1.2), "blown": (ticks_blown, 1.3),
+TICK_EFFECTS = {"fall": (ticks_fall, 1.2), "shatter": (ticks_shatter, 1.5), "blown": (ticks_blown, 1.6),
                 "fogged": (ticks_fogged, 1.15)}
 
 

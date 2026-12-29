@@ -81,8 +81,8 @@ import tkinter as tk
 import zipfile
 from tkinter import filedialog
 from .config import (BUILTIN_PREFIXES, DISABLED_TEXT, IMAGE_EXTS, LOCATIONS_DIR, MAIN_LIST, PROGRAM_PREFIX,
-                     folder_title, id_file_path, id_files, id_of_file, log_error, new_list_data,
-                     safe_name, write_json_safely, zip_folders)
+                     folder_title, id_file_path, id_files, id_of_file, new_list_data,
+                     newest_id_files, read_json_file, safe_name, write_json_safely, zip_folders)
 from .theme import ACCENT, BORDER, CARD, DIM, GOLD, MUTED, SURFACE, TEXT, font, mix, px
 from .images import (ALT_DIR, MAX_NUMBER, MISSING_SOURCE, ImageStore, Location, display_name,
                      parse_alternates, sort_key, valid_name, zip_entries)
@@ -555,33 +555,28 @@ class LocationsMixin:
                     os.remove(f)
             self.locs_written = {k: v for k, v in self.locs_written.items() if k in ids}
 
-    def read_location_files(self, order):
+    def read_location_files(self, order, copies=None):
         """Reads the location files at start-up (load_state in state.py, after the character
         files). Titles, keys and same-name answers go straight into self.registry.
 
         order: state.json's "location_order", the ids of the locations you added; ones missing
         from it come last. Returns the rest in the form apply_state understands (the same as
         in a backup): {"folders", "locations", "disabled_locations"}. A damaged file is kept as
-        ".damaged" and reported in the problem log; the other locations still load.
+        ".damaged" and reported in the problem log. copies: state.json's "location_copy"; it
+        takes the place of a file that cannot be read, so the location keeps its list and progress.
         """
         folders, locations, disabled = {}, [], []
-        for path in id_files(LOCATIONS_DIR):
+        copies = copies if isinstance(copies, dict) else {}
+        for path in newest_id_files(LOCATIONS_DIR)[0]:
             lid = id_of_file(path)
             if not lid:
                 continue
-            try:
-                with open(path, "r", encoding="utf-8-sig") as f:
-                    data = json.load(f)
+            data = read_json_file(path, f"The location file {os.path.basename(path)}",
+                                  lambda d: isinstance(d.get("key"), str))
+            if data is None:
+                data = copies.get(lid)
                 if not isinstance(data, dict) or not isinstance(data.get("key"), str):
-                    raise ValueError("not a location file")
-            except (OSError, ValueError) as err:
-                log_error(f"The location file {os.path.basename(path)} could not be read", err)
-                if isinstance(err, ValueError):
-                    try:
-                        os.replace(path, path + ".damaged")
-                    except OSError:
-                        pass
-                continue
+                    continue
             reg = self.registry.setdefault(lid, {"title": "", "chars": {}, "dupes": {}, "key": ""})
             reg["title"], reg["key"] = str(data.get("title") or reg["title"]), data["key"]
             same = data.get("same_name")
@@ -593,7 +588,7 @@ class LocationsMixin:
                     folders[lid] = data["key"]
             if data.get("disabled"):
                 disabled.append(lid)
-        first = [i for i in (order if isinstance(order, list) else []) if i in folders]
+        first = [i for i in (order if isinstance(order, list) else []) if isinstance(i, str) and i in folders]
         return {"folders": [folders[i] for i in first + [i for i in folders if i not in first]],
                 "locations": locations, "disabled_locations": disabled}
 
@@ -674,8 +669,7 @@ class LocationsMixin:
             # The Windows file chooser can leave the Settings window behind the main window
             # (and with it the grab that blocks the main window): bring it back right away.
             # The second try 150 ms later catches Windows reordering the windows a bit late.
-            self.reclaim_modal(parent)
-            self.after(150, lambda: self.reclaim_modal(parent))
+            self.reclaim_after_chooser(parent)
         if not path:                           # the user pressed Cancel
             return
         if zip_file and not zipfile.is_zipfile(path):
@@ -806,8 +800,7 @@ class LocationsMixin:
                     initialdir=start)
         finally:
             self.native_dialog_open = False
-            self.reclaim_modal(parent)                   # (see add_location_dialog)
-            self.after(150, lambda: self.reclaim_modal(parent))
+            self.reclaim_after_chooser(parent)                   # (see add_location_dialog)
         if not path:
             return
         if is_zip and not zipfile.is_zipfile(path):

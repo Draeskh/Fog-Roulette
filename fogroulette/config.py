@@ -143,21 +143,64 @@ def log_info():
     return len(stamps), stamps[-1] if stamps else ""
 
 
-def write_json_safely(path, data):
+def read_json_file(path, what, right=None):
+    """Reads one of the app's JSON files. Returns its data (a dict), or None when that is not
+    possible; then the problem log says why (not for a file that does not exist).
+
+    what: the name for the log, e.g. "The list file Killers (k1).json". right: an optional
+    function that gets the data and says whether it is such a file. A damaged file is kept as
+    ".damaged". A locked one (antivirus, a sync tool) is tried again for about a second and
+    then left alone. In both cases the caller must not treat it like a file that was never there.
+    "utf-8-sig" also accepts the invisible mark Notepad puts at the start of a file.
+    """
+    for attempt in range(6):
+        try:
+            with open(path, "r", encoding="utf-8-sig") as f:
+                data = json.load(f)
+            if not isinstance(data, dict) or (right and not right(data)):
+                raise ValueError("this is not the right kind of file")
+            return data
+        except FileNotFoundError:
+            return None
+        except (ValueError, RecursionError) as err:      # broken JSON, or something else in it
+            log_error(f"{what} could not be read", err)
+            try:
+                os.replace(path, path + ".damaged")
+            except OSError:
+                pass
+            return None
+        except OSError as err:
+            if attempt == 5:
+                log_error(f"{what} could not be read", err)
+                return None
+            time.sleep(0.05 * (attempt + 1))
+    return None
+
+
+def good_time(value):
+    """A point in time from a file (seconds since 1970) as a float; None for anything that
+    cannot be one (text, NaN, a year far away): such a number would stop the saving later."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if 0 <= value < 4e9 else None       # (also False for NaN)
+
+
+def write_json_safely(path, data, indent=2):
     """Writes JSON without ever damaging the old file: everything goes to a temporary file
     first, is flushed to the disk, and only then takes the place of the real file. A crash or
     a power cut in the middle leaves the previous file untouched.
 
-    Used by state.py (state.json, the list files, backups, "Before restore.json"),
+    Used by state.py (state.json, sound.json, the list files, backups, "Before restore.json"),
     characters.py (the character files), locations.py (the location files) and history.py
-    (the Statistics files). Raises an OSError
+    (the Statistics files) and saves.py (the save files). indent=None writes everything in one
+    line, which is much faster for big files. Raises an OSError
     (e.g. PermissionError) if the file cannot be written; the caller reports it.
     """
     tmp = f"{path}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         # ensure_ascii=False keeps names with special letters readable in the file;
         # indent=2 makes it readable for people too.
-        json.dump(data, f, ensure_ascii=False, indent=2)
+        json.dump(data, f, ensure_ascii=False, indent=indent)
         # flush() hands Python's buffer to Windows; fsync() asks Windows to really put it
         # on the disk now, not later. Only then is the temporary file safe to swap in.
         f.flush()
@@ -316,9 +359,8 @@ def new_check():
     - placed: how many Own Checkpoints were used in this run.
     - reached, lost: for the Statistics: checkpoints reached, and characters opened again by
       losses, in this run.
-    - rolled: True once a character was rolled in this run (the padlock holds from then on).
     """
-    return {"saved": [], "risk": [], "placed": 0, "reached": 0, "lost": 0, "rolled": False}
+    return {"saved": [], "risk": [], "placed": 0, "reached": 0, "lost": 0}
 
 
 def checked_check(data, completed):
@@ -342,7 +384,6 @@ def checked_check(data, completed):
     for key in ("placed", "reached", "lost"):
         n = data.get(key)
         check[key] = n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 0
-    check["rolled"] = data.get("rolled") is True
     return check
 
 
@@ -415,6 +456,8 @@ def id_folder(base, ident, name):
     When the thing got a new name, its folder is renamed. If Windows refuses that (e.g. it is
     open in another program), the old name simply stays until the next try."""
     path = os.path.join(base, id_name(ident, name))
+    if os.path.isdir(path):                       # nearly always: nothing to rename or make
+        return path
     now = id_folders(base).get(ident)
     if now and now != path:
         try:
@@ -438,6 +481,24 @@ def id_files(folder, ident=None):
         return []                                 # no such folder yet
     end = ".json" if ident is None else f"({re.sub(r'[^A-Za-z0-9_-]', '_', str(ident))}).json"
     return [os.path.join(folder, n) for n in names if n.endswith(end)]
+
+
+def newest_id_files(folder):
+    """Like id_files, but only one file per id: the newest. When renaming a file was interrupted
+    there can be two of them; the older ones come last, in a second list: (files, older ones)."""
+    def when(path):
+        """When the file was written; 0 when Windows does not say."""
+        try:
+            return os.path.getmtime(path)
+        except OSError:
+            return 0
+    files, older = {}, []
+    for path in sorted(id_files(folder), key=when, reverse=True):
+        if id_of_file(path) in files:
+            older.append(path)
+        else:
+            files[id_of_file(path)] = path
+    return sorted(files.values()), older
 
 
 def id_of_file(path):

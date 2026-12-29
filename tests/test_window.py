@@ -172,6 +172,7 @@ class LoadingWindow(unittest.TestCase):
         a = h.folder("Killers", ["The Trapper", "The Wraith"])
         b = h.folder("Survivors", ["Meg"])
         h.write_state(folders=[a, b])
+        h.close(h.start())                           # so there are character files to read
         seen = []
         original = h.cp.widgets.Splash.step
 
@@ -189,6 +190,13 @@ class LoadingWindow(unittest.TestCase):
             self.assertIn("Reading locations\u2026  1 / 2  \u00b7  Killers", text)
             self.assertIn("Reading locations\u2026  2 / 2  \u00b7  Survivors", text)
             self.assertIn("Matching characters\u2026", text)
+            steps = ("Reading settings", "Reading characters\u2026  1 / 2", "Reading lists",
+                     "Reading save files\u2026  3 / 3  \u00b7  Checkpoint Roulette",
+                     "Reading statistics\u2026  2 / 3  \u00b7  Matchpoint Roulette", "Building the window",
+                     "Preparing gamemodes\u2026  1 / 3  \u00b7  Roulette", "Reading locations", "Matching characters")
+            places = [text.find(s) for s in steps]
+            self.assertNotIn(-1, places, steps)
+            self.assertEqual(places, sorted(places), "in this order")
             self.assertLess(text.index("Reading locations"), text.index("Matching characters"))
             self.assertIsNone(app.loading_detail, "the finer steps end with the pictures")
             app.thumb_total, app.thumb_done, app.thumb_last = 3, 1, "The Wraith"

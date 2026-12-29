@@ -37,6 +37,9 @@ While Rolling*.
   set a checkpoint. A loss opens all characters again that were completed since the last one
   (orange tick).
   - *Checkpoint Distance:* how many characters it takes.
+  - *Matchpoint Required:* a character needs several wins (3 by default) to be completed.
+  - *Losses Cost Wins:* with that, a loss only takes one win; at 0 wins you fall back to the
+    checkpoint.
   - *Completion Required:* you stay on a character until you win with it.
   - *Losses Cost Checkpoints:* a loss right after a checkpoint takes the checkpoint itself.
   - *Own Checkpoints:* you set them yourself, 3 per run by default.

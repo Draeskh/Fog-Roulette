@@ -310,7 +310,7 @@ class Runs(unittest.TestCase):
         app.undo_last()
         self.assertEqual(app.runs, [], "the loss was undone, so the run goes on")
         self.assertEqual(app.games, [], "and the game is gone too")
-        self.assertIsNotNone(app.mode.progress()["run_start"])
+        self.assertIsNone(app.mode.progress()["run_start"], "nothing was played yet")
         self.complete(h.cid("01 Alpha.png"))
         self.complete(h.cid("02 Bravo.png"))
         app.mode.complete_action()                             # Undo Won

@@ -85,14 +85,28 @@ import random
 import tkinter as tk
 from tkinter import ttk
 from PIL import ImageTk
-from .config import (swap_in_check, CHARS_DIR, PROGRAM_PREFIX, id_file_path, id_files, id_folder, id_folders, id_of_file,
-                     log_error, write_json_safely)
+from .config import (CHARS_DIR, PROGRAM_PREFIX, good_time, id_file_path, id_files, id_folder, id_folders,
+                     id_of_file, log_error, read_json_file, swap_in_check, write_json_safely)
 from .images import MISSING_SOURCE, display_name, file_digits, file_number, sort_key
 from .theme import BG, BORDER, CARD, MUTED, TEXT, font, px
 from .widgets import RoundButton
 
 REGISTRY_VERSION = 2         # the format of the character files (1 = one file per location)
 ENTRY_KEYS = ("file", "name", "alts", "alt_names", "created", "missing")   # see the module text
+
+
+def clean_entry(data):
+    """The ENTRY of one character (see the module text) made from saved data, with "file" checked
+    already: only the known keys, and nothing of a wrong type (the file may have been edited)."""
+    entry = {k: data[k] for k in ENTRY_KEYS if k in data}
+    if not isinstance(entry.get("name"), str):
+        entry["name"] = display_name(entry["file"])
+    for key in ("alts", "alt_names"):
+        if key in entry:
+            entry[key] = [a for a in entry[key] if isinstance(a, str)] if isinstance(entry[key], list) else []
+    if "created" in entry and good_time(entry["created"]) is None:
+        del entry["created"]
+    return entry
 
 
 def match_characters(entries, files, alt_names, dupes):
@@ -177,8 +191,11 @@ class CharactersMixin:
         """
         self.registry, self.chars_written, self.old_char_files = {}, {}, []
         self.read_old_character_files()          # from before 0.1.3: one file per location
-        for loc_id, folder in id_folders(CHARS_DIR).items():
+        folders = id_folders(CHARS_DIR)
+        for i, (loc_id, folder) in enumerate(folders.items()):
             title = os.path.basename(folder).rsplit(" (", 1)[0]
+            self.loading_step(0.05 + 0.06 * i / len(folders),
+                              f"Reading characters\u2026  {i + 1} / {len(folders)}  \u00b7  {title}")
             reg = self.registry.setdefault(loc_id, {"title": title, "chars": {}, "dupes": {},
                                                     "key": ""})
             # Oldest first, so if a crash ever left two files of one character, the newer wins.
@@ -203,21 +220,13 @@ class CharactersMixin:
         cid = id_of_file(path)
         if not cid:
             return                               # not a file of this app
-        try:
-            with open(path, "r", encoding="utf-8-sig") as f:
-                data = json.load(f)
-            if not isinstance(data, dict) or not isinstance(data.get("file"), str):
-                raise ValueError("not a character file")
-        except (OSError, ValueError) as err:
-            log_error(f"The character file {os.path.basename(path)} could not be read", err)
+        data = read_json_file(path, f"The character file {os.path.basename(path)}",
+                              lambda d: isinstance(d.get("file"), str))
+        if data is None:
             stem = os.path.basename(path).rsplit(" (", 1)[0]
             reg["chars"].setdefault(cid, {"file": stem + ".png", "name": display_name(stem + ".png")})
-            if isinstance(err, ValueError):      # damaged (not only locked for a moment)
+            if not os.path.exists(path):         # it was damaged (not only locked for a moment)
                 self.registry_dirty.add(loc_id)
-                try:
-                    os.replace(path, path + ".damaged")
-                except OSError:
-                    pass
             return
         older = self.chars_written.setdefault(loc_id, {}).get(cid)
         if older:                                # two files of one character: this is the newer
@@ -225,7 +234,7 @@ class CharactersMixin:
                 os.remove(older[0])
             except OSError:
                 pass
-        reg["chars"][cid] = {k: data[k] for k in ENTRY_KEYS if k in data}
+        reg["chars"][cid] = clean_entry(data)
         if isinstance(data.get("style"), str) and data["style"]:
             self.styles[cid] = data["style"]
         self.chars_written[loc_id][cid] = (path, json.dumps(data, sort_keys=True))
@@ -234,18 +243,9 @@ class CharactersMixin:
         """Reads the character files from before version 0.1.3 (one per location, directly in
         the characters folder). save_registry writes the new files and removes these."""
         for path in id_files(CHARS_DIR):
-            try:
-                with open(path, "r", encoding="utf-8-sig") as f:
-                    data = json.load(f)
-                if not isinstance(data, dict) or not isinstance(data.get("chars"), dict):
-                    raise ValueError("not a character file")
-            except (OSError, ValueError) as err:
-                log_error(f"The character file {os.path.basename(path)} could not be read", err)
-                if isinstance(err, ValueError):  # damaged (not only locked for a moment)
-                    try:
-                        os.replace(path, path + ".damaged")
-                    except OSError:
-                        pass
+            data = read_json_file(path, f"The character file {os.path.basename(path)}",
+                                  lambda d: isinstance(d.get("chars"), dict))
+            if data is None:
                 continue
             loc = str(data.get("loc") or "")
             if loc:
@@ -259,7 +259,7 @@ class CharactersMixin:
         entries that do not look right are left out."""
         dupes = data.get("dupes")
         return {"title": str(data.get("title") or ""),
-                "chars": {str(c): {k: e[k] for k in ENTRY_KEYS if k in e}
+                "chars": {str(c): clean_entry(e)
                           for c, e in data["chars"].items()
                           if isinstance(e, dict) and isinstance(e.get("file"), str)},
                 "dupes": {str(k): v for k, v in (dupes.items() if isinstance(dupes, dict) else ())
@@ -584,7 +584,9 @@ class CharactersMixin:
     def replace_char_everywhere(self, old, new):
         """Puts character id `new` wherever `old` is used (None = remove old everywhere):
         the members, excluded set, completed sets and current picks of every list, the
-        chosen style, and (when new is given) the history and the save files."""
+        chosen style, and (when new is given) the history and the save files. The Undo bar
+        goes: what it would bring back still has the old id."""
+        self.hide_undo()
         for lst in self.lists.values():
             progress = list(lst["progress"].values())        # one per gamemode
             for ids in [lst["archived"]] + [p["completed"] for p in progress] + \

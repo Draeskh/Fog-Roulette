@@ -12,7 +12,8 @@ Main parts, in the order they appear
        (turns mono into stereo with a short room echo).
     2. One recipe per effect: _tick, _land, _select, _complete, _partial, _exclude, _reset, _lives_on,
        _lives_off, _trophy_on, _trophy_off, _lock_on, _lock_off, _cost_on, _cost_off, _locked, _gamemode, _lost,
-       _all_done, _game_over, _restore, _undo.
+       _all_done, _game_over, _restore, _undo, _checkpoint, _progress_lost, _flag_on, _flag_off,
+       _growing_on, _growing_off, _match_on, _match_off, _pick_roll, _pick_order, _pick_free.
        Each returns a list of samples.
     3. SOUND_GROUPS and SOUND_EVENTS: the sounds as the user sees them in Settings - named
        events ("won", "roll_tick", ...) in four groups, each event using one recipe.
@@ -430,6 +431,26 @@ def _growing_off():
     return out
 
 
+def _match_on():
+    """Matchpoint Required switched on: a racket hits a tennis ball, it bounces once, and a
+    bright note."""
+    out = [0.0] * int(0.6 * SR)
+    _mix_into(out, _clack(420.0, 0.07, 60.0, 40, ring=0.35), 0.0, 1.0)
+    _mix_into(out, _sweep(300, 150, 0.09, 30.0, attack=0.002), 0.0, 0.7)
+    _mix_into(out, _clack(300.0, 0.05, 80.0, 41, ring=0.25), 0.2, 0.55)
+    _mix_into(out, _bell(880.0, 0.35, index=0.9, idx_decay=12.0, decay=9.5), 0.2, 0.55)     # A5
+    return out
+
+
+def _match_off():
+    """Matchpoint Required switched off: the ball bounces away, quieter and quicker each time."""
+    out = [0.0] * int(0.55 * SR)
+    for i, start in enumerate((0.0, 0.16, 0.27, 0.34)):
+        _mix_into(out, _clack(320.0 - 14 * i, 0.05, 85.0, 42 + i, ring=0.25), start, 0.9 * 0.62 ** i)
+        _mix_into(out, _sweep(210, 130, 0.05, 45.0, attack=0.002), start, 0.5 * 0.62 ** i)
+    return out
+
+
 def _pick_roll():
     """Rolling switched on: a die that hops over the table and comes to rest."""
     out = [0.0] * int(0.5 * SR)
@@ -550,6 +571,8 @@ SOUND_EVENTS = {
     "flag_off": ("shortcuts", "Own Checkpoints Off", "flag_off"),
     "growing_on": ("shortcuts", "Growing Distance On", "growing_on"),
     "growing_off": ("shortcuts", "Growing Distance Off", "growing_off"),
+    "match_on": ("shortcuts", "Matchpoint Required On", "match_on"),
+    "match_off": ("shortcuts", "Matchpoint Required Off", "match_off"),
     "pick_roll": ("shortcuts", "Rolling", "pick_roll"),
     "pick_order": ("shortcuts", "In Order", "pick_order"),
     "pick_free": ("shortcuts", "Free Picking", "pick_free"),
@@ -638,6 +661,8 @@ class SoundFx:
         "complete": (_complete, 0.3, 0.2, 0.85),
         "partial": (_partial, 0.2, 0.15, 0.65),
         "select": (_select, 0.0, 0.0, 0.45),
+        "match_on": (_match_on, 0.2, 0.15, 0.7),
+        "match_off": (_match_off, 0.15, 0.12, 0.6),
         "pick_roll": (_pick_roll, 0.15, 0.12, 0.6),
         "pick_order": (_pick_order, 0.2, 0.15, 0.6),
         "pick_free": (_pick_free, 0.2, 0.15, 0.55),
@@ -730,7 +755,7 @@ class SoundFx:
         """The finished, volume-independent samples of one sound, calculated on first use.
 
         kind is a key of SPECS; idx is the tick number 0..11 (ignored for other kinds).
-        Returns (left, right, peak, loudness): two lists of samples (the same list object
+        Returns (left, right, peak, loudness): two arrays of samples (the same object
         twice for mono sounds), the largest absolute sample value, and the loudness from SPECS.
         Called by warmup() in its own thread and by _path() in the sound thread (_work).
         There is no lock: if both make the same sound at once it is just calculated twice,
@@ -753,6 +778,10 @@ class SoundFx:
             # The loudest sample, used to scale the sound so it never clips (distorts).
             # "or 1.0" avoids dividing by zero for a completely silent sound.
             peak = max(max(abs(v) for v in ch) for ch in chans) or 1.0
+            # Kept as compact numbers: a list of Python floats takes about eight times the memory.
+            same = left is right
+            left = array.array("f", left)
+            right = left if same else array.array("f", right)
             got = self.base[key] = (left, right, peak, loud)
         return got
 

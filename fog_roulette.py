@@ -46,6 +46,9 @@ WHAT THE APP DOES
   portrait: Completion Required (padlock: stay on the character until it won), Losses Cost
   Checkpoints ("-C": a loss can take a checkpoint), Own Checkpoints (flag: you set them with a
   button on the portrait, 3 per run) and Growing Distance (steps: 5, 6, 7 ... characters).
+  Matchpoint Required (the tennis ball next to the dice): several wins complete a character.
+  A second click turns it into "-1", Losses Cost Wins: a loss takes only one win, and at 0 wins
+  everything since the checkpoint. A third click switches both off.
 - Choosing characters, in every gamemode (the button in the lower left corner of the portrait, or
   Settings > Gameplay): Rolling (dice); In Order (crossed out dice: the first character of the
   grid begins, in whatever way it is sorted, and the next one is selected when it is completed;
@@ -161,6 +164,7 @@ main window, and a method from one file can call any method from another one.
     dialogs.py    message boxes, text input, menus, centring windows
     settings.py   the Settings window with its seven tabs (Characters, Gameplay, Sound,
                   Statistics, Appearance, Data, About)
+    settings_cards.py  builds the cards of the Settings window
 
   The gamemodes (a class each; the main window is self.app there)
     picking.py    how the next character is chosen: rolling, in order or freely (all gamemodes)
@@ -180,8 +184,9 @@ main window, and a method from one file can call any method from another one.
     images.py     the character images: name format, zips, the preview cache, grid pictures
     sound.py      the sound effects: made by the app itself, or WAV files you choose;
                   prepared in a background thread
-    widgets.py    hand-drawn widgets: buttons, slider, panels, the big portrait, title bar,
+    widgets.py    hand-drawn widgets: buttons, drop-down, slider, lives panel, title bar,
                   loading window, the Undo bar
+    portrait.py   the big portrait and the completion bar
     instance.py   lets only one copy of the app run; a second start brings it to the front
 
   Next to this file
@@ -192,15 +197,16 @@ main window, and a method from one file can call any method from another one.
 WHAT HAPPENS WHEN THE APP STARTS  (FogRoulette.__init__ in app.py, in this order)
   0. main() (bottom of this file) first makes sure no other copy runs (instance.py); a
      second start only brings the running window to the front and quits.
-  1. The bundled Roboto font is loaded (theme.py), the main window is created but kept
-     hidden, and the small loading window appears.
-  2. state.json is read (state.py) and the window gets its saved size and position (window.py).
-  3. The sounds start being prepared in the background (sound.py).
+  1. The bundled Roboto font is loaded (theme.py) and the main window is created but kept hidden.
+  2. state.json is read (load_look in state.py), the window gets its saved size and position
+     (window.py), and the small loading window appears there.
+  3. The other files are read (load_state): characters, lists, save files and statistics. The
+     sounds start being prepared in the background (sound.py).
   4. All buttons, panels and the grid are built (build_ui in app.py).
   5. Every resource location is read (scan_folder in locations.py). The grid pictures are then
      made by worker threads (grid.py); the loading bar follows their progress. The
-     loading window names each step: every resource location being read, matching the
-     characters, the picture just loaded, the sounds being prepared (app.py,
+     loading window names each step: the files being read, the gamemodes being prepared, every
+     resource location, matching the characters, the picture just loaded, the sounds being prepared (app.py,
      loading_state / loading_step).
   6. When everything is ready, the loading window closes and the main window fades in.
 After that, tkinter's mainloop waits for clicks and keys and calls the matching methods.
@@ -226,7 +232,7 @@ RULES THAT KEEP THE APP WORKING  (read before changing code)
     shown, e.g. in a list or dict. Otherwise Python deletes it and the picture goes blank.
   - Never do slow work directly in a click handler: the window freezes until it is done. Use
     self.after(...) (do it a little later, on the main thread) or the worker threads.
-  - Run run_tests.bat after a change; it takes about four minutes and checks the important parts.
+  - Run run_tests.bat after a change; it takes a few minutes and checks the important parts.
 """
 import os
 import sys

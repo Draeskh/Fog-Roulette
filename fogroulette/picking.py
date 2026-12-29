@@ -11,7 +11,12 @@ Every gamemode has a setting Choosing Characters with three ways (PICKS):
 - "free" (arrow): no rolling, you click the character you want to play.
 The round button in the lower left corner of the portrait goes from one to the next.
 
-A completed card can always be clicked, so its win can be taken back.
+A completed card can be clicked too, so its win can be taken back.
+
+THE PADLOCK (Completion Required, only in Matchpoint and Checkpoint Roulette)
+kept(): it keeps the selected character until that one is completed: no roll and no Next.
+held(): the cards are locked as well. That begins with the first match of a run, so until then
+another character can still be clicked, if cards can be clicked at all.
 
 This file holds one class, Picking, between Gamemode (gamemodes.py) and Roulette (roulette.py).
 All gamemodes inherit from it; some add rules of their own, for example the padlock.
@@ -40,7 +45,8 @@ class Picking(Gamemode):
         self.picking = "roll"               # setting: a key of PICKS
         self.pick_and_roll = False          # setting: cards can be clicked while rolling is on
         self.go_on_job = None               # the after() id of a planned go_on
-        self.completion_required = False    # the padlock, for the gamemodes that have one
+        self.came_after = None              # (list id, character that won, the one after it)
+        self.completion_required = False    # setting: the padlock (not every gamemode has it)
 
     # ---------- Settings ----------
     def load_picking(self, data):
@@ -64,6 +70,10 @@ class Picking(Gamemode):
             {"title": "Free Picking While Rolling", "switch": ("pick_and_roll", self.set_pick_and_roll),
              "text": "You can roll and also click a card to select a character yourself. While it is "
                      "off, only completed cards can be clicked, to take a win back."}]
+
+    def setting_matters(self, attr):
+        """Free Picking While Rolling only matters while characters are rolled."""
+        return super().setting_matters(attr) and (attr != "pick_and_roll" or self.picking == "roll")
 
     def set_picking(self, key):
         """Changes how characters are chosen (Settings or the shortcut). Saves and redraws."""
@@ -109,17 +119,40 @@ class Picking(Gamemode):
         return "pick_" + self.picking
 
     def can_roll(self):
-        """Only while characters are rolled."""
-        return self.picking == "roll" and super().can_roll()
+        """Only while characters are rolled, and not while the padlock keeps the selected one."""
+        return self.picking == "roll" and super().can_roll() and not self.kept()
+
+    def kept(self):
+        """Does the padlock keep the selected character, because it is not completed yet?"""
+        return (self.completion_required and self.current in self.app.characters
+                and not self.is_done(self.current))
+
+    def held(self):
+        """Does the padlock lock the cards too? From the first match of the run on."""
+        prog = self.progress()
+        begun = bool(prog["wins"] or prog["completed"] or prog["lost"]
+                     or (prog["run"] and prog["run"]["matches"]))
+        return begun and self.kept()
+
+    def set_completion_required(self, on):
+        """Switches Completion Required on or off (Settings or the padlock)."""
+        self.completion_required = bool(on)
+        if on:
+            self.cancel_go_on()
+        self.app.save_state()
+        self.app.update_buttons()
+        self.app.update_mode_cards()
+        self.app.portrait.redraw()
 
     def can_select(self, name):
-        """The selected character, a completed one, or any one when they are picked freely."""
-        return name == self.current or self.picks_freely() or self.is_done(name)
+        """The selected character; without the padlock also a completed one, or any one when they
+        are picked freely."""
+        return name == self.current or (not self.held() and (self.picks_freely() or self.is_done(name)))
 
     def select_refused(self):
-        """Points at the shortcut that says how characters are chosen."""
+        """Points at the reason, with a rattle: the padlock, or how characters are chosen."""
         self.app.sound.play("locked")
-        self.app.portrait.flash_shortcut("pick")
+        self.app.portrait.flash_shortcut("required" if self.held() else "pick")
 
     def roll_text(self):
         """The text of the Roll button."""
@@ -142,7 +175,10 @@ class Picking(Gamemode):
     # ---------- In order ----------
     def order_target(self):
         """Who begins? The first character that is not completed; None when there is none.
-        While wins do not complete characters (Completion Progress off) it is the selected one."""
+        While wins do not complete characters (Completion Progress off) it is the selected one,
+        and also while the padlock holds."""
+        if self.held():
+            return self.current
         playing = self.app.play_order()
         if not self.tracks:
             return self.current if self.current in playing else next(iter(playing), None)
@@ -151,6 +187,12 @@ class Picking(Gamemode):
     def order_next(self):
         """The character after the selected one that is not completed (after the last one the
         search begins again at the first); None when there is no other."""
+        if self.came_after is not None:
+            # It has just won, which may have moved it to another place (Not Completed First)
+            lid, won, after = self.came_after
+            if (lid, won) == (self.app.active_list, self.current) and after in self.app.characters \
+                    and not self.is_done(after):
+                return after
         playing = self.app.play_order()
         if self.current not in playing:
             return self.order_target()
@@ -159,9 +201,19 @@ class Picking(Gamemode):
 
     def can_go_on(self):
         """In order: may Next be pressed? Not while the padlock keeps an open character."""
-        kept = (self.completion_required and self.current in self.app.characters
-                and not self.is_done(self.current))
-        return not kept and self.order_next() is not None
+        return not self.kept() and self.order_next() is not None
+
+    def select(self, name):
+        """Another character (or the same one again) is selected: a planned go_on is off."""
+        self.cancel_go_on()
+        self.came_after = None
+        super().select(name)
+
+    def cancel_go_on(self):
+        """Forgets a planned go_on, if there is one."""
+        if self.go_on_job is not None:
+            self.app.after_cancel(self.go_on_job)
+            self.go_on_job = None
 
     def follow_order(self, quiet=False, to=None):
         """In order: selects the character to begin with (or `to`). Does nothing when it is
@@ -182,9 +234,7 @@ class Picking(Gamemode):
         or to `to`. Called after Won! and after a loss that opened characters again. A character
         that is not completed yet (it needs more wins) stays, unless `to` is given. If the step
         was undone meanwhile, or something else was opened or selected, nothing happens."""
-        if self.go_on_job is not None:
-            self.app.after_cancel(self.go_on_job)
-            self.go_on_job = None
+        self.cancel_go_on()
         if self.picking != "order":
             return
         lid, played, now = self.app.active_list, self.current, self.progress()["run"]
@@ -215,4 +265,4 @@ class Picking(Gamemode):
         super().opened()
         self.app.update_loading_hint()
         if self.current not in self.app.characters or self.is_done(self.current):
-            self.follow_order(quiet=True)
+            self.follow_order(quiet=True, to=self.order_next())
