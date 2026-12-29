@@ -65,7 +65,7 @@ import shutil
 import time
 import tkinter as tk
 from tkinter import filedialog
-from .config import (APP_DIR, BACKUP_MARKER, BACKUP_STATE, BACKUP_VERSION, BEFORE_RESTORE,
+from .config import (checked_check, APP_DIR, BACKUP_MARKER, BACKUP_STATE, BACKUP_VERSION, BEFORE_RESTORE,
                      BUILTIN_PREFIXES, CUSTOM_ICON, DISABLED_TEXT, LOG_FILE, MAIN_LIST, SORT_MODES,
                      SOUND_FILE, STATE_FILE, STATE_FORMAT,
                      LISTS_DIR, WINDOW_SIZES, id_file_path, id_files, id_of_file, log_error,
@@ -265,6 +265,8 @@ class StateMixin:
                 theme.FONT_FAMILY, theme.FONT_BOLD = self.font_family, self.font_bold
             self.history_enabled = bool(data.get("history_enabled", True))
             self.tags_doublets = bool(data.get("tags_doublets", True))      # characters.py
+            self.file_numbers = bool(data.get("file_numbers", False))       # grid.py
+            self.skip_zeroes = bool(data.get("skip_zeroes", False))
             self.undo_enabled = bool(data.get("undo_enabled", True))        # game.py
             try:
                 self.undo_seconds = max(2, min(20, int(data.get("undo_seconds", 6))))
@@ -351,11 +353,14 @@ class StateMixin:
                 "font_bold": self.font_bold,
                 "history_enabled": self.history_enabled,
                 "tags_doublets": self.tags_doublets,
+                "file_numbers": self.file_numbers, "skip_zeroes": self.skip_zeroes,
                 "undo_enabled": self.undo_enabled,
                 "undo_seconds": self.undo_seconds,
                 "select_animation": self.select_animation,      # keys of animations.py
                 "complete_animation": self.complete_animation,
                 "lost_animation": self.lost_animation,
+                "checkpoint_animation": self.checkpoint_animation,
+                "progress_animation": self.progress_animation,
                 "tags_always": self.tags_always,
                 "tags_numbers": self.tags_numbers,
                 "sort_by": self.sort_by, "sort_reverse": self.sort_reverse,   # the grid's order
@@ -388,7 +393,7 @@ class StateMixin:
         """One list with its progress and current run in every gamemode, for backups."""
         return dict(self.list_entry(lid), progress={
             k: {"completed": sorted(p["completed"]), "wins": p["wins"], "lost": p["lost"], "run_start": p["run_start"],
-                "run": p["run"]} for k, p in sorted(self.lists[lid]["progress"].items())})
+                "run": p["run"], "check": p["check"]} for k, p in sorted(self.lists[lid]["progress"].items())})
 
     def save_lists(self):
         """Writes every list into its own file in LISTS_DIR: "<list name> (<list id>).json".
@@ -552,6 +557,7 @@ class StateMixin:
         done = saved.get("completed")
         prog["run"] = self.checked_run(saved.get("run"))
         prog["completed"] = {str(v) for v in done} if isinstance(done, list) else set()
+        prog["check"] = checked_check(saved.get("check"), prog["completed"])
         wins = saved.get("wins")
         prog["wins"] = {str(c): n for c, n in (wins if isinstance(wins, dict) else {}).items()
                         if isinstance(n, int) and not isinstance(n, bool) and n > 0}

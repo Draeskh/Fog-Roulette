@@ -124,6 +124,7 @@ class Matchpoint(unittest.TestCase):
             app.on_grid_click(event)
             if times == 2:
                 app.on_grid_double_click(event)
+        mode.set_pick_and_roll(True)
         mode.change_wins_needed(-1)
         mode.set_completion_required(True)
         click(self.alpha)
@@ -196,7 +197,7 @@ class Matchpoint(unittest.TestCase):
         mode.toggle_shortcut("cost")
         self.assertFalse(mode.losses_cost_wins)
         self.assertEqual(played, ["cost_on", "cost_off"])
-        rects = list(view.short_rects.values())
+        rects = [r for kind, r in view.short_rects.items() if kind != "pick"]
         self.assertEqual((len(rects), len({r[1] for r in rects})), (4, 2), "two rows of two")
         bar = view.bbox("winsbar")
         self.assertFalse(any(r[0] < bar[2] for r in rects), "none of them touches the wins bar")

@@ -59,6 +59,7 @@ from . import theme
 from .animations import CHOICES
 from .gamemodes import ModesMixin
 from .matchpoint import Matchpoint
+from .checkpoint import Checkpoint
 from .roulette import Roulette
 from .window import WindowMixin
 from .state import StateMixin
@@ -77,7 +78,7 @@ from .characters import CharactersMixin
 # left to right, so a mixin method wins over a tk.Tk method with the same name.
 # Every gamemode, in the order of the drop-down; the first one is open at the first start. How to
 # add one is explained in gamemodes.py.
-GAMEMODES = [Roulette, Matchpoint]
+GAMEMODES = [Roulette, Matchpoint, Checkpoint]
 
 
 class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixin,
@@ -370,6 +371,8 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         self.select_animation = CHOICES["select"][1]
         self.complete_animation = CHOICES["complete"][1]
         self.lost_animation = CHOICES["lost"][1]
+        self.checkpoint_animation = CHOICES["checkpoint"][1]
+        self.progress_animation = CHOICES["progress"][1]        # the ticks on the cards
         self.undo_enabled, self.undo_seconds = True, 6
         self.undo_toggle = self.undo_label = self.undo_slider = None    # their Settings widgets
         self.sound_group_widgets = {}       # the Sound tab's group cards (settings.py)
@@ -382,6 +385,10 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         # The grid's order (sort_names in grid.py): a value of SORT_MODES (config.py), and
         # whether it is turned around.
         self.sort_by, self.sort_reverse = "number", False
+        self.file_numbers = False           # setting: the file's number on the cards too (lower right)
+        self.numbers_toggle = None          # its On/Off button in Settings
+        self.skip_zeroes = False            # setting: that number without zeroes in front (1, not 01)
+        self.zeroes_toggle = self.zeroes_label = None    # its button and headline in Settings
         self.grid_tag_row = False           # True while a grid card shows a location tag
         # The history (history.py): games = every Won!/Lost! (and roll), runs = finished runs
         # (won, lost, reset; roulette.py), both oldest first. Saved per gamemode and list.

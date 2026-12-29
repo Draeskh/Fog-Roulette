@@ -71,7 +71,7 @@ class Matchpoint(Roulette):
 
     def setting_cards(self):
         """The cards in Settings > Gameplay."""
-        return [
+        return self.picking_cards() + [
             {"title": "Wins Needed", "number": ("Wins per Character", "wins_needed", self.change_wins_needed),
              "text": "How many wins complete a character, on every list. Completed characters stay "
                      "completed when you change it. If you lower it, characters that already have "
@@ -115,6 +115,11 @@ class Matchpoint(Roulette):
         self.app.portrait.redraw()
 
     def opened(self):
+        """What a newly opened gamemode does: see complete_ready, and opened in picking.py."""
+        self.complete_ready()
+        super().opened()
+
+    def complete_ready(self):
         """Completes the characters of the open list that have enough wins since Wins Needed was
         lowered. When these were the last ones, the run is won."""
         prog = self.progress()
@@ -140,16 +145,27 @@ class Matchpoint(Roulette):
         return (self.completion_required and self.current in self.app.characters
                 and not self.is_done(self.current))
 
-    def can_select(self, name):
-        """With Completion Required, no other character once the run has begun (its first match
-        was played) until the selected one is completed."""
+    def held(self):
+        """Is the padlock the reason that no other character can be selected? Only once the run
+        has begun (its first match was played)."""
         prog = self.progress()
         begun = bool(prog["wins"] or prog["completed"] or prog["lost"]
                      or (prog["run"] and prog["run"]["matches"]))
-        return name == self.current or not (begun and self.locked())
+        return begun and self.locked()
+
+    def can_select(self, name):
+        """With Completion Required, no other character until the selected one is completed."""
+        return name == self.current or (not self.held() and super().can_select(name))
+
+    def order_target(self):
+        """In order: the padlock comes first."""
+        return self.current if self.held() else super().order_target()
 
     def select_refused(self):
-        """Points at the padlock, which is the reason, with a rattle."""
+        """Points at the padlock when that is the reason, with a rattle."""
+        if not self.held():
+            super().select_refused()
+            return
         self.app.sound.play("locked")
         self.app.portrait.flash_shortcut("required")
 

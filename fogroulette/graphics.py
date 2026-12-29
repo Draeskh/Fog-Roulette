@@ -50,7 +50,7 @@ import os
 from functools import lru_cache
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageTk
 from .config import APP_DIR
-from .theme import ACCENT, ACCENT2, BORDER, CARD, DIM, GOLD, LIFE_RED, MUTED, SS, SURFACE, TEXT, darken, font, lighten, mix, px, rgb
+from .theme import ACCENT, ACCENT2, BORDER, CARD, DIM, GOLD, GREEN, LIFE_RED, MUTED, SS, SURFACE, TEXT, darken, font, lighten, mix, px, rgb
 # The module itself is imported too, so theme.SCALE is read when it is used. A plain
 # "from .theme import SCALE" would copy the value at import time, before the app has set
 # the real display scaling.
@@ -398,22 +398,28 @@ def trophy_img(size, color):
 
 
 COST = "#fb923c"            # orange: the shortcut for Losses Cost Wins
+RISK = "#ea6a12"            # a darker orange: completed, but not behind a checkpoint yet
 
 
 @lru_cache(maxsize=32)
 def shortcut_img(kind, size, active, hover=False):
     """Little round shortcut button on the portrait: a heart (lives), a padlock (Completion
-    Required), "-1" (Losses Cost Wins, both matchpoint.py) or a trophy (completion).
+    Required), "-1" (Losses Cost Wins, both matchpoint.py), a flag (Own Checkpoints), growing steps
+    (Growing Distance, both checkpoint.py) or a trophy (completion).
 
-    kind: "lives" for the heart, "required" for the padlock, "cost" for the "-1", anything else
-    for the trophy; size: diameter in pixels; active: the feature is switched on (coloured); hover: the mouse is over the button
+    kind: "lives" for the heart, "required" for the padlock, "cost" for the "-1", "flag",
+    "growing" for the steps, "cost_check" for "-C" (Losses Cost Checkpoints), "pick_roll" /
+    "pick_order" / "pick_free" for the dice, the crossed out dice and the arrow (picking.py), anything else for the trophy; size: diameter in pixels; active: the feature is switched on (coloured); hover: the mouse is over the button
     (slightly lighter). Returns a PhotoImage. Used by the portrait in widgets.py.
     """
     big = size * SS
     layer = Image.new("RGBA", (big, big), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
-    accent = {"lives": LIFE_RED, "required": ACCENT2, "cost": COST}.get(kind, GOLD)
-    fill = mix(accent, SURFACE, 0.80) if active else (lighten(CARD, 0.06) if hover else CARD)
+    accent = {"lives": LIFE_RED, "required": ACCENT2, "cost": COST, "cost_check": COST,
+              "pick_roll": ACCENT2, "pick_order": GOLD, "pick_free": GREEN,
+              "flag": GREEN, "growing": ACCENT}.get(kind, GOLD)
+    # (hover also makes a switched-on button lighter, so flash_shortcut can be seen on it)
+    fill = mix(accent, SURFACE, 0.55 if hover else 0.80) if active else (lighten(CARD, 0.06) if hover else CARD)
     edge = accent if active else (DIM if hover else BORDER)
     ink = accent if active else (MUTED if hover else DIM)
     # A filled circle in the edge colour, then a slightly smaller one in the fill colour on
@@ -447,8 +453,46 @@ def shortcut_img(kind, size, active, hover=False):
         d.rounded_rectangle([*P(0.04, 0.47), *P(0.44, 0.61)], radius=big * f * 0.05, fill=col)
         d.rounded_rectangle([*P(0.70, 0.14), *P(0.86, 0.90)], radius=big * f * 0.05, fill=col)
         d.line([P(0.56, 0.36), P(0.78, 0.20)], fill=col, width=int(big * f * 0.15), joint="curve")
+    elif kind == "cost_check":                               # "-C"
+        d.rounded_rectangle([*P(-0.02, 0.45), *P(0.30, 0.59)], radius=big * f * 0.05, fill=col)
+        d.arc([*P(0.38, 0.14), *P(1.10, 0.90)], 48, 312, fill=col, width=int(big * f * 0.17))
+    elif kind in ("pick_roll", "pick_order"):                # a die with five pips
+        d.rounded_rectangle([*P(0.08, 0.08), *P(0.92, 0.92)], radius=big * f * 0.18, fill=col)
+        r = big * f * 0.085
+        for fx, fy in ((.29, .29), (.71, .29), (.5, .5), (.29, .71), (.71, .71)):
+            x, y = P(fx, fy)
+            d.ellipse([x - r, y - r, x + r, y + r], fill=rgb(fill) + (255,))
+        if kind == "pick_order":                             # crossed out, with a gap beside the line
+            d.line([P(1.06, -0.06), P(-0.06, 1.06)], fill=rgb(fill) + (255,), width=int(big * f * 0.34))
+            d.line([P(1.04, -0.04), P(-0.04, 1.04)], fill=col, width=int(big * f * 0.13))
+    elif kind == "pick_free":                                # a mouse pointer
+        d.polygon([P(0.22, 0.02), P(0.22, 0.86), P(0.41, 0.69), P(0.54, 0.98), P(0.68, 0.92),
+                   P(0.55, 0.63), P(0.82, 0.62)], fill=col)
+    elif kind == "flag":
+        _draw_flag(d, P, big * f, col)
+    elif kind == "growing":                                  # three steps, each one higher
+        for i, top in enumerate((0.66, 0.42, 0.16)):
+            d.rounded_rectangle([*P(0.10 + 0.29 * i, top), *P(0.32 + 0.29 * i, 0.88)],
+                                radius=big * f * 0.05, fill=col)
     else:                                                    # trophy
         _draw_trophy(d, P, big * f, col)
+    return ImageTk.PhotoImage(layer.resize((size, size), Image.LANCZOS))
+
+
+def _draw_flag(d, P, size_px, col):
+    """Draws a flag on a pole with the ImageDraw d. P maps a 0..1 position to a point; size_px is
+    the size of the symbol; col an (r, g, b, a) colour."""
+    d.rounded_rectangle([*P(0.16, 0.04), *P(0.27, 0.98)], radius=size_px * 0.05, fill=col)
+    d.polygon([P(0.27, 0.10), P(0.92, 0.33), P(0.27, 0.58)], fill=col)
+
+
+@lru_cache(maxsize=32)
+def flag_img(size, color):
+    """A small flag, size x size pixels, for the completion bar (StatsPanel in widgets.py). Its pole
+    begins at the left edge. Returns a PhotoImage. Main thread only."""
+    big = size * SS
+    layer = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    _draw_flag(ImageDraw.Draw(layer), lambda x, y: ((x - .16) * big, y * big), big, rgb(color) + (255,))
     return ImageTk.PhotoImage(layer.resize((size, size), Image.LANCZOS))
 
 

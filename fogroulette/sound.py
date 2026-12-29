@@ -372,6 +372,90 @@ def _locked():
     return out
 
 
+def _checkpoint():
+    """A checkpoint is set: the rope and cloth of a flag being raised (a rising swish with two
+    flaps), then an open, ringing chord."""
+    out = [0.0] * int(1.5 * SR)
+    _mix_into(out, [v * 1.7 for v in _whoosh(0.4, 700, 6500, 4.0, 0.12, 19)], 0.0, 0.7)
+    _mix_into(out, _sweep(196, 392, 0.34, 4.0, attack=0.03), 0.02, 0.3)
+    for start, seed in ((0.36, 20), (0.47, 21)):
+        _mix_into(out, [v * 1.8 for v in _whoosh(0.09, 1800, 500, 30.0, 0.006, seed)], start, 0.7)
+    for f, start, level in ((392.0, 0.30, 0.5), (587.33, 0.36, 0.55), (783.99, 0.42, 0.7),
+                            (1174.66, 0.48, 0.6)):                        # G4 D5 G5 D6
+        _mix_into(out, _bell(f, 1.0, index=1.2, idx_decay=8.0, decay=4.2), start, level)
+    return out
+
+
+def _progress_lost():
+    """A loss opened completed characters again: the fail of _lost, and ticks that fall down one
+    after the other and land with a thud."""
+    out = [0.0] * int(1.1 * SR)
+    _mix_into(out, _lost(), 0.0, 0.8)
+    for i, f in enumerate((1318.5, 1108.7, 932.3, 784.0, 659.3)):
+        _mix_into(out, _bell(f, 0.16, index=0.9, idx_decay=20.0, decay=22.0), 0.16 + 0.075 * i, 0.32)
+    _mix_into(out, _sweep(130, 48, 0.3, 12.0, attack=0.003), 0.58, 0.9)
+    return out
+
+
+def _flag_on():
+    """Own Checkpoints switched on: the cloth of a flag flaps twice, with a clear note."""
+    out = [0.0] * int(0.55 * SR)
+    for start, seed in ((0.0, 22), (0.1, 23)):
+        _mix_into(out, [v * 1.8 for v in _whoosh(0.09, 1500, 4200, 28.0, 0.008, seed)], start, 0.9)
+    _mix_into(out, _bell(783.99, 0.4, index=1.1, idx_decay=11.0, decay=8.5), 0.1, 0.7)       # G5
+    return out
+
+
+def _flag_off():
+    """Own Checkpoints switched off: one softer flap and a lower note."""
+    out = [0.0] * int(0.45 * SR)
+    _mix_into(out, [v * 1.8 for v in _whoosh(0.12, 3000, 700, 20.0, 0.008, 24)], 0.0, 0.8)
+    _mix_into(out, _bell(587.33, 0.35, index=0.8, idx_decay=12.0, decay=10.0), 0.05, 0.5)    # D5
+    return out
+
+
+def _growing_on():
+    """Growing Distance switched on: three steps up, each one a little further away."""
+    out = [0.0] * int(0.75 * SR)
+    for f, start in ((523.25, 0.0), (659.25, 0.09), (880.0, 0.22)):
+        _mix_into(out, _bell(f, 0.4, index=1.0, idx_decay=12.0, decay=9.0), start, 0.65)
+    return out
+
+
+def _growing_off():
+    """Growing Distance switched off: the steps down again, even and quiet."""
+    out = [0.0] * int(0.55 * SR)
+    for f, start in ((880.0, 0.0), (659.25, 0.08), (523.25, 0.16)):
+        _mix_into(out, _bell(f, 0.3, index=0.8, idx_decay=13.0, decay=11.0), start, 0.5)
+    return out
+
+
+def _pick_roll():
+    """Rolling switched on: a die that hops over the table and comes to rest."""
+    out = [0.0] * int(0.5 * SR)
+    for i, (start, f) in enumerate(((0.0, 980.0), (0.09, 860.0), (0.16, 1020.0), (0.215, 900.0), (0.255, 940.0))):
+        _mix_into(out, _clack(f, 0.05, 80.0, 30 + i, ring=0.18), start, 0.9 - 0.13 * i)
+    return out
+
+
+def _pick_order():
+    """In Order switched on: two even steps and a slightly higher third one, like counting."""
+    out = [0.0] * int(0.6 * SR)
+    for f, start in ((659.25, 0.0), (659.25, 0.11), (783.99, 0.22)):
+        _mix_into(out, _bell(f, 0.3, index=0.9, idx_decay=16.0, decay=13.0), start, 0.7)
+        _mix_into(out, _clack(700.0, 0.03, 110.0, 36, ring=0.15), start, 0.3)
+    return out
+
+
+def _pick_free():
+    """Free Picking switched on: a mouse click and a light, open note."""
+    out = [0.0] * int(0.5 * SR)
+    _mix_into(out, _clack(1600.0, 0.03, 130.0, 37, ring=0.2), 0.0, 0.7)
+    _mix_into(out, _clack(1250.0, 0.03, 130.0, 38, ring=0.2), 0.07, 0.6)
+    _mix_into(out, _bell(987.77, 0.4, index=0.8, idx_decay=12.0, decay=9.0), 0.07, 0.6)      # B5
+    return out
+
+
 def _gamemode():
     """Another gamemode: a soft swish, like turning a page, that ends on an open fifth."""
     out = [0.0] * int(0.7 * SR)
@@ -445,6 +529,8 @@ SOUND_EVENTS = {
     "won": ("results", "Won!", "complete"),
     "partial_win": ("results", "Partial Win", "partial"),     # not completed yet
     "lost": ("results", "Lost!", "lost"),
+    "checkpoint": ("results", "Checkpoint", "checkpoint"),
+    "progress_lost": ("results", "Progress Lost", "progress_lost"),   # back to the checkpoint
     "all_done": ("results", "Congratulations", "all_done"),
     "game_lost": ("results", "Game Lost", "game_over"),
     "select": ("actions", "Select Character", "select"),      # a click on a card
@@ -460,6 +546,13 @@ SOUND_EVENTS = {
     "lock_off": ("shortcuts", "Padlock Off", "lock_off"),
     "cost_on": ("shortcuts", "Losses Cost Wins On", "cost_on"),
     "cost_off": ("shortcuts", "Losses Cost Wins Off", "cost_off"),
+    "flag_on": ("shortcuts", "Own Checkpoints On", "flag_on"),
+    "flag_off": ("shortcuts", "Own Checkpoints Off", "flag_off"),
+    "growing_on": ("shortcuts", "Growing Distance On", "growing_on"),
+    "growing_off": ("shortcuts", "Growing Distance Off", "growing_off"),
+    "pick_roll": ("shortcuts", "Rolling", "pick_roll"),
+    "pick_order": ("shortcuts", "In Order", "pick_order"),
+    "pick_free": ("shortcuts", "Free Picking", "pick_free"),
     "locked": ("actions", "Character Locked", "locked"),
     "gamemode": ("actions", "Switch Gamemode", "gamemode"),
 }
@@ -545,6 +638,15 @@ class SoundFx:
         "complete": (_complete, 0.3, 0.2, 0.85),
         "partial": (_partial, 0.2, 0.15, 0.65),
         "select": (_select, 0.0, 0.0, 0.45),
+        "pick_roll": (_pick_roll, 0.15, 0.12, 0.6),
+        "pick_order": (_pick_order, 0.2, 0.15, 0.6),
+        "pick_free": (_pick_free, 0.2, 0.15, 0.55),
+        "checkpoint": (_checkpoint, 0.4, 0.22, 0.85),
+        "progress_lost": (_progress_lost, 0.25, 0.18, 0.8),
+        "flag_on": (_flag_on, 0.2, 0.15, 0.6),
+        "flag_off": (_flag_off, 0.2, 0.15, 0.5),
+        "growing_on": (_growing_on, 0.2, 0.15, 0.6),
+        "growing_off": (_growing_off, 0.2, 0.15, 0.5),
         "exclude": (_exclude, 0.0, 0.0, 0.8),
         "reset": (_reset, 0.3, 0.2, 0.8),
         "lives_on": (_lives_on, 0.3, 0.2, 0.85),

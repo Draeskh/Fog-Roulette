@@ -34,12 +34,23 @@ WHAT THE APP DOES
   button on a character.
 - Gamemodes: the drop-down above the main portrait. A gamemode is a set of rules: the buttons
   and bars under the portrait, its own settings, progress, selected character and Statistics.
-  Lists and excluded characters are the same in every gamemode. There are two:
-  Roulette, described in the next points, and Matchpoint Roulette.
+  Lists and excluded characters are the same in every gamemode. There are three:
+  Roulette, described in the next points, Matchpoint Roulette and Checkpoint Roulette.
 - Matchpoint Roulette: like Roulette, but a character needs several wins (3 by default) to be
   completed. A small bar in the portrait and a badge on the cards show its wins. Options:
   Losses Cost Wins (the "-1" on the portrait: a loss takes a win; only at 0 wins a life), and Completion Required (the
   padlock on the portrait: no reroll and no other character until this one has all its wins).
+- Checkpoint Roulette: no lives. Every 5 completed characters set a checkpoint (flags on the big
+  bar); a loss opens the characters again that were completed since the last one (orange ticks).
+  Options, all with a shortcut on the
+  portrait: Completion Required (padlock: stay on the character until it won), Losses Cost
+  Checkpoints ("-C": a loss can take a checkpoint), Own Checkpoints (flag: you set them with a
+  button on the portrait, 3 per run) and Growing Distance (steps: 5, 6, 7 ... characters).
+- Choosing characters, in every gamemode (the button in the lower left corner of the portrait, or
+  Settings > Gameplay): Rolling (dice); In Order (crossed out dice: the first character of the
+  grid begins, in whatever way it is sorted, and the next one is selected when it is completed;
+  the Roll button is Next then and skips a character, unless the padlock is on); or Free Picking (arrow: click the one you want). While rolling, only completed cards can be clicked,
+  unless Free Picking While Rolling is on (Settings; off by default).
 - Roll / Reroll flips through the characters that are not completed yet and slows down
   until one is selected. After the game, press Won! or Lost! for the selected character.
 - Completion Progress (optional): Won! also ticks the character off (the button then reads
@@ -52,12 +63,12 @@ WHAT THE APP DOES
   gamemode: games, per-character stats,
   win rate, streaks, finished runs, a list filter, CSV export and Reset Statistics (one list).
   Right-click an entry there to delete just that one.
-- Click a character to select it, double-click for Won!, right-click for more
+- Click a character to select it (with Free Picking), double-click for Won!, right-click for more
   (exclude it, add it to a list, switch style). Excluded characters are never rolled and not
   counted; the Excluded button next to the list menu brings them back. After Exclude and
   Won! / Lost! an Undo bar appears for a few seconds (6 by default) (Ctrl+Z does the same).
 - The search box above the grid shows only the characters whose name contains the text. The
-  three-dots button below it sorts the grid: by number, name, location, not completed first
+  three-dots button below it sorts the grid: by file number, name, location, not completed first
   or recently added, and in reverse order.
 - A location that was moved (or whose drive letter changed) gets a Relocate... button in
   Settings, which keeps its list and progress.
@@ -77,8 +88,13 @@ WHAT THE APP DOES
   It goes up with every change (fogroulette\version.py).
 - Animations: the big portrait plays one after a roll (Shockwave by default), a quick version of it
   after a click on a card, another one when a character is completed (Embers), and one
-  after Lost! (Hit; not when the loss only took a win in Matchpoint Roulette). Settings >
+  after Lost! (Hit; not when the loss only took a win in Matchpoint Roulette).
+  A checkpoint has its own as well (Raised Flag), and the ticks fall off the cards when
+  progress is lost (Falling Ticks). Settings >
   Appearance > Animations offers more, the confetti of earlier versions, and Off.
+- Numbers: every card shows its place in the grid (lower left), which changes when the grid is
+  sorted another way, and if you like the number of its image file (lower right; the three-dots
+  menu above the grid, or Settings > Characters, where Skip Input Zeroes shows 01 as 1).
 - Lists: switch the list above the grid; each list has its own excluded characters, and its own
   progress and lives in every gamemode.
 - Keyboard: Space = Roll / Reroll, Enter = Won! (the gamemode decides), Ctrl+Z = Undo (while the Undo bar is
@@ -147,16 +163,18 @@ main window, and a method from one file can call any method from another one.
                   Statistics, Appearance, Data, About)
 
   The gamemodes (a class each; the main window is self.app there)
+    picking.py    how the next character is chosen: rolling, in order or freely (all gamemodes)
     roulette.py   Roulette: Won! / Lost!, completing characters, lives, resetting, its buttons
                   and bars, its pop-ups and finished runs
     matchpoint.py Matchpoint Roulette: several wins complete a character (builds on roulette.py)
+    checkpoint.py Checkpoint Roulette: a loss goes back to the last checkpoint (builds on roulette.py)
 
   Helpers without a window of their own
     version.py    the version number, the only place where it is written
     config.py     where files live, the problem log, safe file writing, basic constants
     theme.py      colours and sizes, the screen scale (px / font for sharp high-DPI screens),
                   the app font (Roboto Bold by default; the font files are in fonts\)
-    animations.py the animations of the portrait: selected, completed, match lost
+    animations.py the animations of the portrait: selected, completed, match lost, checkpoint
     graphics.py   every picture of the interface (rounded cards, frames, icons, symbols),
                   drawn with Pillow
     images.py     the character images: name format, zips, the preview cache, grid pictures

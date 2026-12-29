@@ -24,6 +24,7 @@ began:
      "completed": [ids of the completed characters], "total": characters in play,
      "wins": {<character id>: <wins so far>}, "wins_needed": <to complete one>
              (both only in gamemodes that count wins, matchpoint.py),
+     "check": the checkpoints, see config.new_check (only in Checkpoint Roulette),
      "lost": lives lost, "lives": lives at the start (None when Lives were off),
      "matches": [{"char": <character id>, "name": <name shown then>,
                   "result": "won" or "lost", "t": <when>}, ...] oldest first}
@@ -36,7 +37,7 @@ past_runs() reads them for features to come.
 
 IN MEMORY
 The progress of a list in a gamemode (config.new_progress; mode.progress(lid) in gamemodes.py)
-holds "completed", "wins", "lost" and "run_start", plus "run":
+holds "completed", "wins", "check", "lost" and "run_start", plus "run":
 None before the first match, else {"id", "start", "end", "result", "total", "lives",
 "matches"} with the meanings above.
 
@@ -49,8 +50,8 @@ import json
 import os
 import random
 import time
-from .config import (SAVES_DIR, id_file_path, id_files, id_folder, id_folders, id_of_file, log_error,
-                     safe_name, write_json_safely)
+from .config import (SAVES_DIR, checked_check, id_file_path, id_files, id_folder, id_folders, id_of_file, log_error,
+                     safe_name, swap_in_check, write_json_safely)
 
 MATCHES_MAX = 5000       # a run keeps at most this many matches (the oldest are dropped)
 
@@ -149,6 +150,8 @@ class SavesMixin:
                 "lost": prog["lost"], "lives": run["lives"], "matches": run["matches"]}
         if mode.wins_needed:
             data.update(wins=dict(prog["wins"]), wins_needed=mode.wins_needed)
+        if mode.checkpoints:
+            data["check"] = prog["check"]
         return data
 
     def save_runs(self):
@@ -224,6 +227,7 @@ class SavesMixin:
                     _, path, data = max(found, key=lambda f: f[0])
                     key = (mode.key, lid)
                     runs[key] = {"completed": data.get("completed"), "wins": data.get("wins"), "lost": data.get("lost"),
+                                 "check": data.get("check"),
                                  "run_start": data.get("running_since"), "run": data}
                     self.saves_written[key] = (path, json.dumps(data, sort_keys=True))
         return runs
@@ -303,6 +307,10 @@ class SavesMixin:
                     data["completed"] = [new if c == old else c for c in data.get("completed") or []]
                     if isinstance(data.get("wins"), dict) and old in data["wins"]:
                         data["wins"][new] = data["wins"].pop(old)
+                    if isinstance(data.get("check"), dict):
+                        data["check"] = checked_check(data["check"], set(data["completed"]) | {old})
+                        swap_in_check(data["check"], old, new)
+                        data["check"] = checked_check(data["check"], data["completed"])
                     for m in data["matches"]:
                         if isinstance(m, dict) and m.get("char") == old:
                             m["char"] = new

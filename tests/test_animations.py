@@ -25,7 +25,7 @@ class Animations(unittest.TestCase):
 
     def test_every_choice_exists_and_ends_like_the_normal_portrait(self):
         keys = [k for choices, _ in an.CHOICES.values() for k, _ in choices]
-        self.assertEqual({k for k in keys if k not in ("confetti", "off")}, set(an.EFFECTS))
+        self.assertEqual({k for k in keys if k not in ("confetti", "off")}, set(an.EFFECTS) | set(an.TICK_EFFECTS))
         h.select(self.app, self.alpha)
         for key, (effect, seconds) in an.EFFECTS.items():
             self.view.animate(key)
@@ -39,6 +39,7 @@ class Animations(unittest.TestCase):
         self.assertEqual(self.view.find_withtag("anim"), ())
 
     def test_a_click_plays_the_quick_version_and_it_goes_away(self):
+        self.app.mode.set_pick_and_roll(True)            # cards can be clicked
         app, view, played = self.app, self.view, []
         app.sound.play = lambda event, *_a, **_k: played.append(event)
         self.click(self.alpha)
@@ -89,6 +90,7 @@ class Animations(unittest.TestCase):
         self.assertEqual(view.player.key, "crack", "lost at 0 wins")
 
     def test_confetti_and_off(self):
+        self.app.mode.set_pick_and_roll(True)            # cards can be clicked
         app, view = self.app, self.view
         app.select_animation = app.complete_animation = "confetti"
         self.click(self.alpha)

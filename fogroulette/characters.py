@@ -85,7 +85,7 @@ import random
 import tkinter as tk
 from tkinter import ttk
 from PIL import ImageTk
-from .config import (CHARS_DIR, PROGRAM_PREFIX, id_file_path, id_files, id_folder, id_folders, id_of_file,
+from .config import (swap_in_check, CHARS_DIR, PROGRAM_PREFIX, id_file_path, id_files, id_folder, id_folders, id_of_file,
                      log_error, write_json_safely)
 from .images import MISSING_SOURCE, display_name, file_digits, file_number, sort_key
 from .theme import BG, BORDER, CARD, MUTED, TEXT, font, px
@@ -598,6 +598,7 @@ class CharactersMixin:
                     wins = prog["wins"].pop(old)
                     if new is not None:
                         prog["wins"][new] = prog["wins"].get(new, 0) + wins
+                swap_in_check(prog["check"], old, new)
                 if prog["current"] == old:
                     prog["current"] = new
         if old in self.styles:

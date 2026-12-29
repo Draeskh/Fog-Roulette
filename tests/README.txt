@@ -36,6 +36,10 @@ What Is Tested
              Statistics from before 0.1.6 becoming those of Roulette
 - matchpoint Matchpoint Roulette: wins per character, Losses Cost Wins, Completion
              Required, the trophy, changing Wins Needed during a run
+- checkpoint Checkpoint Roulette: checkpoints, losses, the padlock, its options,
+             Undo, the flags and falling ticks, the Statistics
+- picking    rolling, in order or free picking, in every gamemode
+- numbers    the number on the character cards: place in the grid, and file number
 - window     headline, size presets, dialog placement, Enter on destructive buttons,
              the steps the loading window shows
 - pictures   parallel loading, the picture cache, memory when resizing

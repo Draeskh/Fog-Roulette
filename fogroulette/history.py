@@ -631,6 +631,10 @@ class HistoryMixin:
             parts = [f"{r.get('done', 0)} / {r.get('total', 0)} completed"]
             if r.get("lives"):
                 parts.append(f"{r.get('lost', 0)} / {r['lives']} lives lost")
+            if "checkpoints" in r:               # Checkpoint Roulette
+                n, back = r["checkpoints"], r.get("reopened", 0)
+                parts.append(f"{n} checkpoint" + ("" if n == 1 else "s"))
+                parts.append(f"{back} character" + ("" if back == 1 else "s") + " lost")
             parts.append(self.history_when(r))
             self.history_row(None, str(r.get("list", "")), "  \u00b7  ".join(parts), r["result"],
                              entry=r)

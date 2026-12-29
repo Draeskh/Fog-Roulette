@@ -43,6 +43,7 @@ class Game(unittest.TestCase):
         self.assertIn("Congratulations", app.ask.titles)
 
     def test_double_click_completes_like_the_button(self):
+        self.app.mode.set_pick_and_roll(True)            # cards can be clicked
         app = self.app
         played = []
         app.sound.play = lambda kind, *a: played.append(kind)

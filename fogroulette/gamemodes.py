@@ -4,7 +4,8 @@ WHAT THIS FILE IS FOR
 A gamemode is a set of rules for playing: the buttons and bars under the main portrait, what
 they do, its settings, and its own progress and Statistics. The app always has one open
 gamemode (self.mode); the drop-down above the portrait changes it. Roulette (roulette.py) is
-the first one, Matchpoint Roulette (matchpoint.py) the second.
+the first one, Matchpoint Roulette (matchpoint.py) the second, Checkpoint
+Roulette (checkpoint.py) the third.
 
 What a gamemode owns, and what it does not:
 - its own: the panel under the portrait, the shortcut buttons on the portrait, what Space,
@@ -20,7 +21,8 @@ THE PARTS
    (open_mode_menu) and changing the gamemode (switch_mode).
 
 HOW TO ADD A GAMEMODE
-1. Make a new file with a class that inherits from Gamemode (or from Roulette, to change only
+1. Make a new file with a class that inherits from Picking (picking.py: a Gamemode
+   in which characters are rolled, played in order or picked freely; or from Roulette, to change only
    some of its rules). Give it a `key` (used in the saved files: never change it later) and a
    `name` (shown in the drop-down, and the name of its folders).
 2. Fill in the methods below that say "each gamemode".
@@ -33,7 +35,7 @@ disk: saves\<gamemode>\... (saves.py), statistics\<gamemode>\... (history.py), t
 every gamemode in state.json under "gamemodes", the open one under "gamemode" (state.py).
 """
 import tkinter as tk
-from .config import progress_of
+from .config import HINT_TEXT, progress_of
 from .theme import px
 from .widgets import fit_text
 
@@ -47,6 +49,7 @@ class Gamemode:
     key = ""            # used in saved files; must never change
     name = ""           # shown to the user
     wins_needed = 0     # wins that complete a character, when the gamemode counts them; else 0
+    checkpoints = False # does it use the checkpoints (progress()["check"], checkpoint.py)?
 
     def __init__(self, app):
         """Called once at start-up, before the settings are read and the window is built."""
@@ -88,6 +91,16 @@ class Gamemode:
         the save file with every match (saves.py)."""
         return None
 
+    def run_notes(self):
+        """Each gamemode: more facts about the open list's run, added to its entry in the
+        Statistics when it ends (end_run in roulette.py)."""
+        return {}
+
+    def risk_shown(self, name):
+        """Each gamemode: is this completed character not safe yet? Its card gets an orange tick
+        instead of a green one (checkpoint.py)."""
+        return False
+
     @property
     def tracks(self):
         """Each gamemode: do wins complete characters right now? False: nothing counts as
@@ -110,8 +123,9 @@ class Gamemode:
     def setting_cards(self):
         """Each gamemode: its cards in Settings > Gameplay, top to bottom, as a list of dicts:
         title and text; switch=(attribute, set method) for an On/Off button; number=(label,
-        attribute, change method) for a number with - and +. The methods get the new state
-        (True/False) or the change (+1/-1). settings.py builds the cards (mode_card)."""
+        attribute, change method) for a number with - and +; choice=(attribute, [(value, name)], set
+        method) for a row of buttons, one of them chosen. The methods get the new state
+        (True/False, the value) or the change (+1/-1). settings.py builds the cards (mode_card)."""
         return []
 
     # ---------- The panel under the portrait ----------
@@ -133,6 +147,25 @@ class Gamemode:
         the card menu)?"""
         return True
 
+    def rolled(self, name):
+        """Each gamemode: called when a roll ended on character name (already selected)."""
+
+    def hint_text(self):
+        """Each gamemode: the small tip above the grid."""
+        return HINT_TEXT
+
+    def pick_shortcut(self):
+        """Each gamemode: the picture (shortcut_img) of the button in the lower left corner of the
+        portrait that changes how characters are chosen (next_picking), or None."""
+        return None
+
+    def follow_order(self, quiet=False, to=None):
+        """Each gamemode: characters played in order: selects the one whose turn it is. Called
+        when the grid is sorted another way (picking.py)."""
+
+    def next_picking(self):
+        """Each gamemode: a click on that button."""
+
     def select_refused(self):
         """Each gamemode: called after a click that can_select did not allow, to show why."""
 
@@ -149,9 +182,22 @@ class Gamemode:
         """Each gamemode: the text below the name of the selected character. done: is_done."""
         return "Completed" if done else "Not completed yet"
 
+    def empty_text(self):
+        """Each gamemode: that text while no character is selected."""
+        return "Press Roll to pick a character"
+
     def wins_bar(self, name):
         """Each gamemode: (wins, wins needed) of a character for the small bar under the status
         text, or None for no bar at all. name is None while nobody is selected."""
+        return None
+
+    def wins_bar_text(self, have, needed):
+        """Each gamemode: the text on that small bar."""
+        return f"{have} / {needed}  {'Win' if needed == 1 else 'Wins'}"
+
+    def portrait_button(self):
+        """Each gamemode: (kind, text, enabled) of a button to the left of that small bar, or None.
+        A click calls toggle_shortcut(kind)."""
         return None
 
     def card_badge(self, name):

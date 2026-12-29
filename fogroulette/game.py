@@ -113,6 +113,7 @@ class GameMixin:
         """
         self.rolling = False
         self.current = self.shown = name
+        self.mode.rolled(name)
         if self.roll_history:
             self.log_game("rolled", name)        # Rolling History (Settings > Statistics)
         self.save_state()
@@ -124,7 +125,8 @@ class GameMixin:
 
     def animate(self, moment, quick=False):
         """Plays the animation the user chose in Settings > Appearance > Animations on the
-        portrait. moment: "select" (a roll ended or a card was clicked), "complete" or "lost".
+        portrait. moment: "select" (a roll ended or a card was clicked), "complete", "lost" or
+        "checkpoint".
         quick: the short version for a click. Returns its length in seconds (0 = no animation).
 
         "Confetti (Legacy)" is as it was in earlier versions: none after a click on a card.

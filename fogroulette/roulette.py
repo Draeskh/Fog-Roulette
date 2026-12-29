@@ -6,12 +6,13 @@ the character: it is ticked off and no longer rolled, until every character is c
 With Lives on, every loss costs a life, and the run is over when none is left.
 
 This file holds one class, Roulette. It is a Gamemode (gamemodes.py explains what that is and
-which methods the app calls). There is one object of it, app.modes["roulette"]. `self` is the
+which methods the app calls); how the next character is chosen is in picking.py. There is one object of it, app.modes["roulette"]. `self` is the
 gamemode here, and `self.app` is the main window: self.app.ask() is a message box
 (dialogs.py), self.app.save_state() saves (state.py), and so on.
 
 Matchpoint Roulette (matchpoint.py) inherits from Roulette and changes some of its rules. The
-small methods it replaces are count_win, uncount_win, win_sound, celebrate, win_note, loss_takes_win and tracks.
+small methods it replaces are count_win, uncount_win, win_sound, celebrate, win_note,
+loss_takes_win and tracks. Checkpoint Roulette (checkpoint.py) does the same, without lives.
 
 MAIN PARTS (in the order they appear)
 1. Settings (Lives, Completion Progress) with their cards in the Settings window, and the panel: the four buttons, the lives counter
@@ -40,13 +41,13 @@ IMPORTANT IDEAS
 """
 import time
 import tkinter as tk
-from .config import HISTORY_MAX
-from .gamemodes import Gamemode
+from .config import HISTORY_MAX, new_check
+from .picking import Picking
 from .theme import BG, px
 from .widgets import LivesPanel, RoundButton, StatsPanel
 
 
-class Roulette(Gamemode):
+class Roulette(Picking):
     """The gamemode Roulette: a win completes a character, a loss costs a life."""
     key, name = "roulette", "Roulette"
     RESET_TEXT = "mark all characters of this list as not completed"     # what Reset does
@@ -62,6 +63,7 @@ class Roulette(Gamemode):
     # ---------- 1. Settings and the panel ----------
     def load_settings(self, data):
         """Takes over the saved settings (state.json: "gamemodes" > "roulette")."""
+        self.load_picking(data)
         self.lives_enabled = bool(data.get("lives_enabled", False))
         self.completion_enabled = bool(data.get("completion_enabled", True))
         try:
@@ -76,7 +78,7 @@ class Roulette(Gamemode):
 
     def setting_cards(self):
         """The cards in Settings > Gameplay: Lives and Completion Progress."""
-        return [self.lives_card(), {
+        return self.picking_cards() + [self.lives_card(), {
             "title": "Completion Progress", "switch": ("completion_enabled", self.set_completion_enabled),
             "text": "Track which characters you have completed: Won! also ticks the character off, "
                     "and the progress bar under the buttons is active. While it is off the bar is "
@@ -94,11 +96,19 @@ class Roulette(Gamemode):
     def settings_data(self):
         """The settings as plain data for state.json."""
         return {"lives_enabled": self.lives_enabled, "lives_max": self.lives_max,
-                "completion_enabled": self.completion_enabled}
+                "completion_enabled": self.completion_enabled, **self.picking_data()}
 
     def build(self, parent):
         """Makes the panel, top to bottom: the 2x2 buttons, the lives counter and the completion
         bar. Lives and completion are always shown; they are greyed out while switched off."""
+        self.build_buttons(parent)
+        self.lives_panel = LivesPanel(parent, self)
+        self.lives_panel.pack(fill="x", pady=(px(14), 0))
+        self.stats = StatsPanel(parent)
+        self.stats.pack(fill="x", pady=(px(14), 0))
+
+    def build_buttons(self, parent):
+        """The four buttons: Roll, Won!, Lost! and Reset."""
         btns = tk.Frame(parent, bg=BG)
         btns.pack(fill="x", pady=(px(14), 0))
         # Two equal columns and rows: uniform= makes the grid give them exactly the same size.
@@ -107,7 +117,7 @@ class Roulette(Gamemode):
             btns.rowconfigure(i, weight=1, uniform="row")
         # Half the space between two buttons; each button gets it on its inner side.
         gap = px(5)
-        self.roll_button = RoundButton(btns, "Roll", self.app.start_roll, "primary", height=px(48))
+        self.roll_button = RoundButton(btns, "Roll", self.press_roll, "primary", height=px(48))
         self.roll_button.grid(row=0, column=0, sticky="nsew", padx=(0, gap), pady=(0, gap))
         self.complete_button = RoundButton(btns, "Won!", self.complete_action, "success",
                                            height=px(48))
@@ -116,10 +126,6 @@ class Roulette(Gamemode):
         self.lost_button.grid(row=1, column=0, sticky="nsew", padx=(0, gap), pady=(gap, 0))
         self.reset_button = RoundButton(btns, "Reset", self.reset_progress, "danger", height=px(48))
         self.reset_button.grid(row=1, column=1, sticky="nsew", padx=(gap, 0), pady=(gap, 0))
-        self.lives_panel = LivesPanel(parent, self)
-        self.lives_panel.pack(fill="x", pady=(px(14), 0))
-        self.stats = StatsPanel(parent)
-        self.stats.pack(fill="x", pady=(px(14), 0))
 
     def update_buttons(self, busy):
         """Sets the text and the state of the four buttons and refreshes the lives counter.
@@ -127,8 +133,8 @@ class Roulette(Gamemode):
         busy: a roll is running, then every button is grey, so nothing can change under the
         animation.
         """
-        self.roll_button.set_text("Rolling..." if busy else ("Reroll" if self.current else "Roll"))
-        self.roll_button.set_enabled(self.can_roll() and not busy)
+        self.roll_button.set_text("Rolling..." if busy else self.roll_text())
+        self.roll_button.set_enabled(self.can_press_roll() and not busy)
         done = self.current is not None and self.is_done(self.current)
         # Won! logs a win (and completes the character while Completion Progress is on); on a
         # completed character the same button takes the win back, with a different colour.
@@ -165,8 +171,8 @@ class Roulette(Gamemode):
         return [("completion", self.completion_enabled), ("lives", self.lives_enabled)]
 
     def on_space(self):
-        """Space: Roll / Reroll."""
-        self.app.start_roll()
+        """Space: Roll / Reroll, or Next."""
+        self.press_roll()
 
     def on_enter(self):
         """Enter: Won! (never takes a win back)."""
@@ -218,6 +224,7 @@ class Roulette(Gamemode):
         prog = self.progress(lid)
         if prog is not None and self.uncount_win(prog, name):
             self.forget_run(lid, "won")     # a "won" run just recorded is taken back
+        self.return_to(lid, name)
         self.app.save_state()
         self.app.refresh_all()
 
@@ -269,6 +276,7 @@ class Roulette(Gamemode):
         seconds = self.celebrate(name)
         self.app.offer_undo(f"Won with {self.app.shown_name(name)}{self.win_note(name)}",
                         lambda: self.undo_win(lid, name, entry))
+        self.go_on(seconds)
         if won_all:
             # Remember which list this was: by the time the pop-up is due, the user may
             # have switched to another list. The animation plays first.
@@ -431,7 +439,8 @@ class Roulette(Gamemode):
 
         Each entry holds: mode (this gamemode's key), lid and list (the list's id and name),
         result, done and total (completed / characters in play), lost and lives (lives lost / lives at the start,
-        lives None when lives were off), start and end (seconds since 1970).
+        lives None when lives were off), start and end (seconds since 1970), and what run_notes
+        adds (checkpoint.py: checkpoints, reopened).
         """
         prog, lid = self.progress(), self.app.active_list
         now = time.time()
@@ -446,7 +455,7 @@ class Roulette(Gamemode):
             "mode": self.key, "lid": lid, "list": self.app.cur_list["name"], "result": result,
             "done": len(self.done_set()), "total": len(self.app.characters),
             "lost": prog["lost"], "lives": self.run_lives(),
-            "start": start, "end": now})
+            "start": start, "end": now, **self.run_notes()})
         if len(self.app.history_runs(lid, self.key)) > HISTORY_MAX:
             self.app.runs = self.app.cap_per_list(self.app.runs, HISTORY_MAX)   # this list's oldest go
         self.app.save_history(lid, self.key)
@@ -580,9 +589,13 @@ class Roulette(Gamemode):
         if self.tracks:
             self.completed.clear()
             self.progress()["wins"].clear()
+            self.progress()["check"] = new_check()
+        if self.picking == "order":              # it begins with the first character again
+            self.app.current = self.app.shown = None
         self.app.save_state()
         self.app.refresh_all()
         self.app.sound.play("reset")
+        self.follow_order(quiet=True)
 
     def reset_progress(self):
         """The Reset button: asks for confirmation, then calls reset_run.

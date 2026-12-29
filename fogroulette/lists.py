@@ -54,7 +54,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk
 from PIL import ImageTk
-from .config import BUILTIN_PREFIXES, MAIN_LIST, PROGRAM_PREFIX, new_list_data
+from .config import BUILTIN_PREFIXES, MAIN_LIST, PROGRAM_PREFIX, new_list_data, swap_in_check
 from .theme import ACCENT, BG, BORDER, CARD, DIM, GOLD, GREEN_DARK, MUTED, TEXT, font, mix, px
 from .graphics import check_badge, rounded_img
 from .widgets import RoundButton, fit_text
@@ -317,6 +317,7 @@ class ListsMixin:
         for prog in lst["progress"].values():
             prog["completed"].discard(name)
             prog["wins"].pop(name, None)
+            swap_in_check(prog["check"], name, None)
             if prog["current"] == name:
                 prog["current"] = None
 

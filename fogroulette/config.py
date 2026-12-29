@@ -61,7 +61,7 @@ CREDITS = "made by Draeskh and ClaudeAI"
 LICENSE_TEXT = "Copyright Draeskh, 22.12.26, licensed under the EUPL"    # also in README.md
 # How the character grid can be sorted: (saved value, menu text). The menu is opened with the
 # three-dots button above the grid (open_sort_menu in grid.py).
-SORT_MODES = [("number", "Number"), ("name", "Name"), ("location", "Resource Location"),
+SORT_MODES = [("number", "File Number"), ("name", "Name"), ("location", "Resource Location"),
               ("open", "Not Completed First"), ("newest", "Recently Added")]
 # The tip under the search box of the main window (app.py builds it, grid.py puts it back
 # after "Loading images..."). "\u00b7" is a middle dot.
@@ -299,9 +299,65 @@ def new_progress():
     - run_start: when the current run began (seconds since 1970, see time.time()), or None
       while no run is going on. Set by the first Won! or Lost! after a reset; used for
       the finished runs in the Statistics (end_run in roulette.py).
+    - check: the checkpoints (new_check), used by checkpoint.py only.
     - run: the run shown now with its matches (saves.py), or None before the first.
     """
-    return {"completed": set(), "wins": {}, "current": None, "lost": 0, "run_start": None, "run": None}
+    return {"completed": set(), "wins": {}, "current": None, "lost": 0, "run_start": None,
+            "check": new_check(), "run": None}
+
+
+def new_check():
+    """The checkpoints of one list in Checkpoint Roulette (checkpoint.py), before the first match.
+
+    Returns a new dict with these keys:
+    - saved: one list of character ids per checkpoint: the characters it made safe.
+    - risk: the characters completed since the last checkpoint, in the order of completion. Every
+      completed character is either in risk or in one list of saved.
+    - placed: how many Own Checkpoints were used in this run.
+    - reached, lost: for the Statistics: checkpoints reached, and characters opened again by
+      losses, in this run.
+    - rolled: True once a character was rolled in this run (the padlock holds from then on).
+    """
+    return {"saved": [], "risk": [], "placed": 0, "reached": 0, "lost": 0, "rolled": False}
+
+
+def checked_check(data, completed):
+    """The checkpoints (new_check) made from saved data, whatever state it is in: only completed
+    characters, each one once; those that are missing in it are at risk."""
+    check, left = new_check(), set(completed)
+    data = data if isinstance(data, dict) else {}
+
+    def known(ids):
+        """The completed characters of a saved list that were not used yet."""
+        out = []
+        for c in ids if isinstance(ids, list) else []:
+            if isinstance(c, str) and c in left:
+                left.discard(c)
+                out.append(c)
+        return out
+    saved = data.get("saved")
+    check["saved"] = [g for g in map(known, saved if isinstance(saved, list) else []) if g]
+    check["risk"] = known(data.get("risk"))
+    check["risk"] += sorted(left)
+    for key in ("placed", "reached", "lost"):
+        n = data.get(key)
+        check[key] = n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 0
+    check["rolled"] = data.get("rolled") is True
+    return check
+
+
+def swap_in_check(check, old, new):
+    """Puts character new where old was in the checkpoints; None (or a new one that is in them
+    already) removes old. A checkpoint without characters disappears."""
+    groups = check["saved"] + [check["risk"]]
+    if any(new in g for g in groups):
+        new = None
+    for g in groups:
+        if old in g:
+            g[g.index(old)] = new
+            if new is None:
+                g.remove(None)
+    check["saved"] = [g for g in check["saved"] if g]
 
 
 def progress_of(lst, mode):

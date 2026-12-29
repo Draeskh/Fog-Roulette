@@ -57,10 +57,12 @@ import time
 import tkinter as tk
 import tkinter.font as tkfont
 from PIL import ImageTk
-from .config import DISABLED_TEXT, HINT_TEXT, SORT_MODES
-from .theme import ACCENT, ACCENT2, BORDER, CARD, CARD_DONE, GOLD, GREEN, GREEN_DARK, GRID_SIZES, GRID_TWO_LINE, MUTED, SURFACE, TEXT, font, mix, px
-from .graphics import PLATE, alt_button_img, check_badge, glow_img, nameplate_img, rounded_img
-from .images import BASE_PX, build_thumb_pair, tidy_cache, tile_from_base
+from .config import DISABLED_TEXT, SORT_MODES
+from .theme import ACCENT, ACCENT2, BORDER, CARD, CARD_DONE, DIM, GOLD, GREEN, GREEN_DARK, GRID_SIZES, GRID_TWO_LINE, MUTED, SURFACE, TEXT, font, mix, px
+from . import theme
+from .animations import lose_ticks
+from .graphics import PLATE, RISK, alt_button_img, check_badge, glow_img, nameplate_img, rounded_img
+from .images import BASE_PX, build_thumb_pair, file_digits, tidy_cache, tile_from_base
 from .widgets import fit_text
 
 
@@ -317,7 +319,7 @@ class GridMixin:
         if self.thumb_done < self.thumb_total:
             text = f"Loading images\u2026  {self.thumb_done} / {self.thumb_total}"   # \u2026 = ...
         else:
-            text = HINT_TEXT
+            text = self.mode.hint_text()
         if label.cget("text") != text:
             label.config(text=text)
             self.fit_hint()
@@ -407,7 +409,8 @@ class GridMixin:
 
     def open_sort_menu(self):
         """The menu of the three-dots button above the grid: how the characters are sorted
-        (SORT_MODES in config.py) and Reverse Order. The current choice has a check mark."""
+        (SORT_MODES in config.py), Reverse Order, and whether the cards show
+        the file number as well. The current choice has a check mark."""
         if self.rolling:
             return
         menu = self.make_menu()
@@ -421,24 +424,70 @@ class GridMixin:
         menu.add_separator()
         menu.add_command(label=("\u2713   " if self.sort_reverse else "       ") + "Reverse Order",
                          command=lambda: self.set_sort(self.sort_by, not self.sort_reverse))
+        menu.add_separator()
+        menu.add_command(label=("\u2713   " if self.file_numbers else "       ") + "File Numbers on Cards",
+                         command=lambda: self.set_file_numbers(not self.file_numbers))
         # The button is at the window's right edge, so the menu opens to the left: its width
         # is the longest entry plus Windows' own margins (a guess; it need not be exact).
         btn, fnt = self.sort_button, tkfont.Font(font=font(12))
-        width = max(fnt.measure("       " + label) for _, label in SORT_MODES) + px(36)
+        labels = [label for _, label in SORT_MODES] + ["File Numbers on Cards"]
+        width = max(fnt.measure("       " + label) for label in labels) + px(36)
         self.popup_menu(menu, btn.winfo_rootx() + btn.winfo_width() - width,
                         btn.winfo_rooty() + btn.winfo_height())
 
+    def play_order(self):
+        """All characters in play in the order of the grid, without the search. The numbers on
+        the cards count it, and In Order (picking.py) plays it."""
+        return self.sort_names(self.characters)
+
+    def set_file_numbers(self, on):
+        """Shows the file numbers on the cards, or not (sort menu, Settings > Characters). Saves
+        and redraws."""
+        self.file_numbers = bool(on)
+        self.save_state()
+        self.refresh_all()
+        self.update_numbers_card()
+
+    def set_skip_zeroes(self, on):
+        """Shows the file numbers without the zeroes in front, or as written (Settings >
+        Characters). Saves and redraws."""
+        self.skip_zeroes = bool(on)
+        self.save_state()
+        self.refresh_all()
+        self.update_numbers_card()
+
+    def shown_digits(self, name):
+        """The file number of a character as its card shows it: as written in the file name
+        ("01"), or with Skip Input Zeroes without the zeroes in front ("1"; "00" is "0"). "" for
+        a file without a number."""
+        digits = file_digits((self.char_entry(name) or {}).get("file", ""))
+        return (digits.lstrip("0") or "0") if digits and self.skip_zeroes else digits
+
+    def draw_number(self, x, y, number, done, side):
+        """Draws a small number on a card, for draw_grid. (x, y): the corner it sits in. side:
+        "sw" (lower left: the place in the grid) or "se" (lower right: the file number)."""
+        c = self.grid_canvas
+        nw = max(px(22), self.f_tag.measure(number) + px(12))
+        pill = rounded_img(nw, px(20), px(7), PLATE, BORDER, 1)
+        self.grid_refs.append(pill)
+        c.create_image(x, y, image=pill, anchor=side)
+        c.create_text(x + (nw / 2 if side == "sw" else -nw / 2), y - px(10), text=number,
+                      tags="number" if side == "sw" else "file_number",
+                      fill=DIM if done else MUTED, font=font(9, True))
+
     def set_sort(self, mode, reverse=None):
-        """Sorts the grid another way (from the sort menu), saves the choice and redraws.
+        """Sorts the grid another way (from the sort menu), saves the choice and redraws. The
+        numbers on the cards change with it, and so does the order in which In Order plays.
         reverse: None keeps Reverse Order as it is."""
         self.sort_by = mode
         if reverse is not None:
             self.sort_reverse = reverse
         self.save_state()
         self.refresh_all()
+        self.mode.follow_order()
 
     def sort_names(self, names):
-        """The character ids in the order chosen in the sort menu. Only the grid uses it.
+        """The character ids in the order chosen in the sort menu.
 
         names come in the usual order (by number, see scan_folder in locations.py). Python's
         sort keeps that order between equal ones, so e.g. two characters of one location stay
@@ -698,7 +747,7 @@ class GridMixin:
         # are made once here (graphics.py also caches them with lru_cache)
         card_normal = rounded_img(cardw, cardh, r, CARD, BORDER, 1)
         card_done = rounded_img(cardw, cardh, r, CARD_DONE, BORDER, 1)
-        badge = check_badge(px(24), GREEN_DARK)
+        badge, badge_risk = check_badge(px(24), GREEN_DARK), check_badge(px(24), RISK)
         plate_w, plate_h = cardw - px(10), px(28)
         plate_open = nameplate_img(plate_w, plate_h, px(8), mix(ACCENT, PLATE, .15),
                                    mix(ACCENT2, PLATE, .15), px(2))
@@ -707,8 +756,10 @@ class GridMixin:
         text_w = plate_w - 2 * px(16)            # the rivets at both plate ends stay free
         # The cached pictures could be pushed out of graphics.py's caches later; keeping them
         # here guarantees they stay visible as long as this grid is shown
-        self.grid_refs += [card_normal, card_done, badge, plate_open, plate_done]
+        self.grid_refs += [card_normal, card_done, badge, badge_risk, plate_open, plate_done]
         thumb = px(100)                          # must match the size in thumb_params
+        # The place in the grid, with a dot ("1."); a search does not change it, so a card found keeps its number.
+        numbers = {n: f"{i}." for i, n in enumerate(self.play_order(), 1)}
         for idx, name in enumerate(self.grid_names):
             x0, y0 = self.cell_xy(idx)
             x1 = x0 + cardw
@@ -727,8 +778,16 @@ class GridMixin:
             # 1 px higher than the plate centre: the plate's underline takes the bottom edge
             c.create_text(cx, ply - px(1), text=label, fill=MUTED if done else TEXT,
                           font=font(size), justify="center")
+            # The numbers in the lower corners of the picture
+            self.draw_number(x0 + px(6), y0 + px(10) + thumb, numbers[name], done, "sw")
+            if self.file_numbers:
+                digits = self.shown_digits(name)
+                if digits:
+                    self.draw_number(x1 - px(6), y0 + px(10) + thumb, digits, done, "se")
             if done:
-                c.create_image(x0 + px(16), y0 + px(16), image=badge)   # check mark, top left
+                # Check mark, top left; orange: not behind a checkpoint yet (checkpoint.py)
+                c.create_image(x0 + px(16), y0 + px(16),
+                               image=badge_risk if self.mode.risk_shown(name) else badge)
             note = None if done else self.mode.card_badge(name)
             if note:                                 # e.g. "2/3" wins, in the same corner
                 nw = self.f_tag.measure(note) + px(14)
@@ -759,6 +818,25 @@ class GridMixin:
         # scrollregion tells the canvas (and its scrollbar) how big the scrollable area is
         c.configure(scrollregion=(0, 0, width, self.grid_height))
         self.set_highlight(self.shown)
+
+    def tick_spots(self, names):
+        """Where the check marks of these characters are on the grid now, for drop_ticks."""
+        names = set(names)
+        return [(x + px(16), y + px(16)) for i, n in enumerate(self.grid_names) if n in names
+                for x, y in [self.cell_xy(i)]]
+
+    def drop_ticks(self, spots, safe=False):
+        """The check marks leave their cards: a loss opened these characters again
+        (checkpoint.py). How they do it is chosen in Settings > Appearance > Animations
+        (Progress Lost). spots: from tick_spots, taken before the cards were redrawn. safe: they
+        were green, not orange. A redraw of the grid in the meantime ends it."""
+        if self.progress_animation == "off":
+            return
+        c = self.grid_canvas
+        top, height = c.canvasy(0), c.winfo_height()
+        badge = ImageTk.getimage(check_badge(px(24), GREEN_DARK if safe else RISK)).convert("RGBA")
+        lose_ticks(c, self.progress_animation,
+                   [(x, y) for x, y in spots if -px(30) < y - top < height + px(30)], badge, theme.SCALE)
 
     def set_highlight(self, name):
         """Marks `name` in the grid as selected: a glow behind it and a frame around it.

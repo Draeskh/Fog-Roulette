@@ -23,11 +23,24 @@ python fog_roulette.py
 Choose the gamemode in the drop-down menu above the portrait. Each one keeps its own progress,
 settings and statistics for every list.
 
+In each of them you decide how characters are chosen, with the button in the lower left corner of
+the portrait: **rolling**, **in order** (the next character of the grid is selected for you when
+one is completed; sort the grid to change the order) or **free picking** (click the one you want). Settings > Gameplay also has *Free Picking
+While Rolling*.
+
 - **Roulette:** roll a character and play it. One win completes it, and completed characters are
   not rolled again. With Lives on, every loss costs a life.
 - **Matchpoint Roulette:** a character needs several wins to be completed (3 by default).
   - *Losses Cost Wins:* a loss takes one win away. At 0 wins it costs a life, if Lives are on.
   - *Completion Required:* you stay on a character until it has all its wins.
+- **Checkpoint Roulette:** no lives. A win completes a character, and every 5 completed characters
+  set a checkpoint. A loss opens all characters again that were completed since the last one
+  (orange tick).
+  - *Checkpoint Distance:* how many characters it takes.
+  - *Completion Required:* you stay on a character until you win with it.
+  - *Losses Cost Checkpoints:* a loss right after a checkpoint takes the checkpoint itself.
+  - *Own Checkpoints:* you set them yourself, 3 per run by default.
+  - *Growing Distance:* every checkpoint is one character further than the last.
 
 ## Add characters
 

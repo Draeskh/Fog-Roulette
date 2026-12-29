@@ -6,7 +6,7 @@ volume, sound groups and sound files, the headline, the font, the cards of the g
 (mode_card, update_mode_cards), Undo, the location tags and the "Restart Now" button. Other cards in
 the window call methods from other files: resource locations (locations.py), lists
 (lists.py), window size and frame (window.py), backup & restore and the problem log
-(state.py), the cards of the gamemodes (setting_cards in roulette.py and matchpoint.py), restarting (restart_app in window.py).
+(state.py), the cards of the gamemodes (setting_cards in roulette.py, matchpoint.py and checkpoint.py), restarting (restart_app in window.py).
 
 What is a mixin? The main window class FogRoulette (app.py) is built from several "mixin"
 classes, one per area. Python puts them together into one class, so `self` here is always
@@ -59,8 +59,8 @@ from .config import APP_DIR, CREDITS, CUSTOM_ICON, LICENSE_TEXT, WINDOW_SIZES, r
 from .version import VERSION
 from .images import MAX_NUMBER
 from .theme import ACCENT, ACCENT2, BG, BORDER, CARD, DEFAULT_HEADLINE, DIM, GOLD, GREEN, GREEN_DARK, HEAD_COLOR, HEADLINE_MAX, MUTED, SURFACE, TEXT, font, px, rgb
-from .graphics import APP_ICO, DEFAULT_ICON, ICON_PRESETS, ICON_SIZES, app_icon_image, frame_layer
-from .animations import CHOICES, EFFECTS, Player, Stage, confetti
+from .graphics import APP_ICO, DEFAULT_ICON, ICON_PRESETS, ICON_SIZES, RISK, app_icon_image, check_badge, frame_layer, rounded_img
+from .animations import CHOICES, EFFECTS, Player, Stage, confetti, lose_ticks
 from .widgets import RoundButton, Slider, fit_text
 from .sound import SOUND_EVENTS, SOUND_GROUPS
 from . import theme
@@ -166,7 +166,7 @@ class SettingsMixin:
         tk.Label(info, text="Name every image like this:   01 The Trapper.png\n"
                             f"A number from 0 to {MAX_NUMBER}, then a space, underscore, dash or dot, then "
                             "the name. The number only sets the order (2 comes before 10, zeros in front "
-                            "are fine: 1, 01 and 001 all work) and is not shown: this one appears as "
+                            "are fine: 1, 01 and 001 all work) and is not part of the name: this one appears as "
                             "\u201cThe Trapper\u201d. Images without a number, without a name after it, or "
                             "with a higher number are skipped.",
                  bg=CARD, fg=MUTED, font=font(11), justify="left", anchor="w",
@@ -369,7 +369,9 @@ class SettingsMixin:
         inner_an.pack(fill="x", padx=px(18), pady=px(16))
         tk.Label(inner_an, text="Animations", bg=SURFACE, fg=TEXT, font=font(13, True)).pack(anchor="w")
         tk.Label(inner_an, text="What the big portrait shows after a roll or a click on a card (a quick "
-                                "version), when a character is completed, and after Lost!.",
+                                "version), when a character is completed, after Lost!, and when a "
+                                "checkpoint is reached. Progress Lost: what the orange ticks on the "
+                                "cards do when a loss takes you back to the checkpoint.",
                  bg=SURFACE, fg=MUTED, font=font(11), justify="left",
                  wraplength=px(440)).pack(anchor="w", pady=(px(2), px(10)))
         row_an = tk.Frame(inner_an, bg=SURFACE)
@@ -383,7 +385,8 @@ class SettingsMixin:
         left_an.pack(side="left", fill="x", expand=True)
         self.anim_buttons = {}
         for moment, label in (("select", "Character Selected"), ("complete", "Character Completed"),
-                              ("lost", "Match Lost")):
+                              ("lost", "Match Lost"), ("checkpoint", "Checkpoint Reached"),
+                              ("progress", "Progress Lost")):
             tk.Label(left_an, text=label, bg=SURFACE, fg=TEXT, font=font(12)).pack(
                 anchor="w", pady=(0 if moment == "select" else px(12), px(4)))
             line = tk.Frame(left_an, bg=SURFACE)
@@ -632,6 +635,35 @@ class SettingsMixin:
         self.missing_info.pack(side="left", padx=(px(12), 0))
         self.update_missing_card()
 
+        # ----- Characters tab: Numbers on Cards -----
+        card_n = tk.Frame(pages["characters"], bg=SURFACE, highlightbackground=BORDER, highlightthickness=1)
+        inner_n = tk.Frame(card_n, bg=SURFACE)
+        inner_n.pack(fill="x", padx=px(18), pady=px(16))
+        top_n = tk.Frame(inner_n, bg=SURFACE)
+        top_n.pack(fill="x")
+        tk.Label(top_n, text="File Numbers on Cards", bg=SURFACE, fg=TEXT, font=font(13, True)).pack(side="left")
+        self.numbers_toggle = RoundButton(top_n, "", lambda: self.set_file_numbers(not self.file_numbers),
+                                          "neutral", width=px(84), height=px(34), size=11, canvas_bg=SURFACE)
+        self.numbers_toggle.pack(side="right")
+        tk.Label(inner_n, text="Every character card shows its place in the grid in the lower left corner (1., "
+                               "2., 3. ...); it changes when you sort the grid. Turn this on to show the number of "
+                               "the image file as well, for example 01, in the lower right corner. (Also in "
+                               "the three-dots menu above the grid.)",
+                 bg=SURFACE, fg=MUTED, font=font(11), justify="left",
+                 wraplength=px(440)).pack(anchor="w", pady=(px(2), px(14)))
+        zero_n = tk.Frame(inner_n, bg=SURFACE)
+        zero_n.pack(fill="x")
+        self.zeroes_label = tk.Label(zero_n, text="Skip Input Zeroes", bg=SURFACE, fg=TEXT, font=font(12))
+        self.zeroes_label.pack(side="left")
+        self.zeroes_toggle = RoundButton(zero_n, "", lambda: self.set_skip_zeroes(not self.skip_zeroes),
+                                         "neutral", width=px(84), height=px(34), size=11, canvas_bg=SURFACE)
+        self.zeroes_toggle.pack(side="right")
+        tk.Label(inner_n, text="Leaves out the zeroes in front of the file number: 01 and 0001 are both shown "
+                               "as 1. The files keep their names.",
+                 bg=SURFACE, fg=MUTED, font=font(11), justify="left",
+                 wraplength=px(440)).pack(anchor="w", pady=(px(2), 0))
+        self.update_numbers_card()
+
         # ----- Appearance tab: Location Tags -----
         card_t = tk.Frame(pages["appearance"], bg=SURFACE, highlightbackground=BORDER,
                           highlightthickness=1)
@@ -689,7 +721,7 @@ class SettingsMixin:
         win.bind("<Destroy>", lambda e: e.widget is win and self.forget_settings_widgets())
 
         # Which cards go on which tab, top to bottom. To move a card, change it here.
-        layout = {"characters": [card, card_m, card_l], "gameplay": mode_cards + [card_u], "sound": [card_s] + group_cards, "history": [card_hist],
+        layout = {"characters": [card, card_n, card_m, card_l], "gameplay": mode_cards + [card_u], "sound": [card_s] + group_cards, "history": [card_hist],
                   "appearance": [card_h, card_an, card_font, card_t, card2, card_f, card3], "data": [card_b, card_log],
                   "about": [card_a]}
         for key, cards in layout.items():
@@ -1353,6 +1385,20 @@ class SettingsMixin:
             self.settings_win.destroy()
         self.after(60, self.open_unmatched)
 
+    def update_numbers_card(self):
+        """The On/Off buttons of File Numbers on Cards and Skip Input Zeroes, which is dimmed while
+        no file numbers are shown. Ignores a closed Settings window."""
+        try:
+            if self.numbers_toggle is not None:
+                self.numbers_toggle.set_text("On" if self.file_numbers else "Off")
+                self.numbers_toggle.set_kind("primary" if self.file_numbers else "neutral")
+                self.zeroes_toggle.set_text("On" if self.skip_zeroes else "Off")
+                self.zeroes_toggle.set_kind("primary" if self.skip_zeroes else "neutral")
+                self.zeroes_toggle.set_enabled(self.file_numbers)
+                self.zeroes_label.config(fg=TEXT if self.file_numbers else DIM)
+        except tk.TclError:
+            pass
+
     def update_history_card(self):
         """Sets the On/Off buttons of the Match History card (Settings > Statistics). Rolling
         History is dimmed while the history itself is off. Ignores a closed Settings window."""
@@ -1481,7 +1527,8 @@ class SettingsMixin:
         self.undo_toggle = self.undo_label = self.undo_slider = None
 
     def animation_choices(self, moment):
-        """(attribute with the choice, [(key, name)]) for "select", "complete" or "lost"."""
+        """(attribute with the choice, [(key, name)]) for "select", "complete", "lost",
+        "checkpoint" or "progress"."""
         return f"{moment}_animation", CHOICES[moment][0]
 
     def open_animation_menu(self, moment):
@@ -1499,7 +1546,7 @@ class SettingsMixin:
 
     def animation_stage(self, moment):
         """The small portrait of the preview (Stage in animations.py): the selected character, or
-        any one, or an empty picture; green for "complete"."""
+        any one, or an empty picture; green for "complete" and "checkpoint"."""
         w, h, size, r = px(190), px(170), px(108), px(12)
         ow, gap = px(2), px(3)
         inner = size - 2 * (ow + gap)
@@ -1508,7 +1555,7 @@ class SettingsMixin:
             picture = self.make_tile(name, inner, px(8), fast=True).convert("RGBA")
         else:
             picture = Image.new("RGBA", (inner, inner), rgb(CARD) + (255,))
-        colours = (GREEN_DARK, GREEN) if moment == "complete" else (ACCENT, ACCENT2)
+        colours = (GREEN_DARK, GREEN) if moment in ("complete", "checkpoint") else (ACCENT, ACCENT2)
         framed = frame_layer(size, r, ow, gap, *colours)
         framed.alpha_composite(picture, ((size - inner) // 2, (size - inner) // 2))
         return Stage(Image.new("RGB", (w, h), rgb(SURFACE)), framed, w // 2, h // 2, r, ow)
@@ -1516,6 +1563,9 @@ class SettingsMixin:
     def preview_animation(self, moment):
         """Plays the chosen animation in the Animations card. With "Off" the portrait just stands
         still."""
+        if moment == "progress":
+            self.preview_ticks()
+            return
         stage = self.animation_stage(moment)
         self.anim_still = ImageTk.PhotoImage(stage.full)      # stays when the animation is over
         self.anim_player.stop()
@@ -1527,6 +1577,34 @@ class SettingsMixin:
         elif key == "confetti":
             # Smaller and slower than on the big portrait, so it stays inside the preview.
             confetti(self.anim_preview, stage.cx, stage.cy, moment, theme.SCALE * .75)
+
+    def preview_ticks(self):
+        """The preview of Progress Lost: small cards whose orange ticks go away. With "Off" they
+        are simply gone after a moment."""
+        self.anim_player.stop()
+        c = self.anim_preview
+        c.delete("all")
+        cw, ch = px(46), px(58)
+        card, badge = rounded_img(cw, ch, px(9), CARD, BORDER, 1), check_badge(px(20), RISK)
+        self.anim_still, spots = (card, badge), []
+        for row in range(2):
+            for col in range(3):
+                x, y = px(18) + col * px(54), px(20) + row * px(72)
+                c.create_image(x, y, image=card, anchor="nw")
+                c.create_image(x + px(8), y + px(8), image=badge, tags="still")
+                spots.append((x + px(8), y + px(8)))
+
+        def go():
+            """The ticks were seen; now they go (unless another preview was started)."""
+            try:
+                if c.find_withtag("still"):
+                    c.delete("still")
+                    if self.progress_animation != "off":
+                        lose_ticks(c, self.progress_animation, spots, ImageTk.getimage(badge).convert("RGBA"),
+                                   theme.SCALE * .8)
+            except tk.TclError:                  # Settings was closed
+                pass
+        c.after(350, go)
 
     def update_animation_card(self):
         """The chosen names on the drop-down buttons, and the still portrait."""
@@ -1554,7 +1632,7 @@ class SettingsMixin:
         self.refresh_locations_card()
         self.update_missing_card()
 
-    def mode_card(self, page, mode, title, text, switch=None, number=None):
+    def mode_card(self, page, mode, title, text, switch=None, number=None, choice=None):
         """Builds one card of a gamemode for the Gameplay tab and returns it. The arguments
         after mode are explained at setting_cards in gamemodes.py."""
         card = tk.Frame(page, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1)
@@ -1570,7 +1648,16 @@ class SettingsMixin:
             btn.pack(side="right")
             self.mode_widgets[mode.key, attr] = btn
         tk.Label(inner, text=text, bg=SURFACE, fg=MUTED, font=font(11), justify="left",
-                 wraplength=px(440)).pack(anchor="w", pady=(px(2), px(8) if number else 0))
+                 wraplength=px(440)).pack(anchor="w", pady=(px(2), px(8) if number or choice else 0))
+        if choice:
+            choice_attr, options, choose = choice
+            row = tk.Frame(inner, bg=SURFACE)
+            row.pack(fill="x")
+            buttons = self.mode_widgets[mode.key, choice_attr] = {}
+            for i, (value, label) in enumerate(options):
+                buttons[value] = RoundButton(row, label, lambda v=value: choose(v), "neutral",
+                                             width=px(124), height=px(34), size=11, canvas_bg=SURFACE)
+                buttons[value].pack(side="left", padx=(px(8) if i else 0, 0))
         if number:
             label, number_attr, change = number
             row = tk.Frame(inner, bg=SURFACE)
@@ -1593,7 +1680,10 @@ class SettingsMixin:
         try:
             for (key, attr), widget in self.mode_widgets.items():
                 value = getattr(self.modes[key], attr)
-                if isinstance(widget, RoundButton):
+                if isinstance(widget, dict):         # a row of buttons, one of them chosen
+                    for choice, btn in widget.items():
+                        btn.set_kind("primary" if choice == value else "neutral")
+                elif isinstance(widget, RoundButton):
                     widget.set_text("On" if value else "Off")
                     widget.set_kind("primary" if value else "neutral")
                 else:

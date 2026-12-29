@@ -205,7 +205,7 @@ class Sorting(unittest.TestCase):
             menus = []
             app.popup_menu = lambda menu, x, y: menus.append(menu)
             app.open_sort_menu()
-            self.assertEqual(menus[0].entrycget("end", "label").strip(), "\u2713   Reverse Order")
+            self.assertEqual(menus[0].entrycget(menus[0].index("end") - 2, "label").strip(), "\u2713   Reverse Order")
             dots, tip = app.sort_button, app.hint_label
             app.geometry(f"{h.cp.theme.px(1400)}x700")
             h.pump(app, 10)

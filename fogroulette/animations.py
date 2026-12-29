@@ -1,9 +1,9 @@
-"""Fog Roulette - The animations of the big portrait: selected, completed, or a match lost.
+"""Fog Roulette - The animations of the big portrait: selected, completed, lost, checkpoint.
 
 WHAT THIS FILE IS FOR
-When a roll ends, when the user clicks a card, when a character is completed, and after Lost!,
-the portrait plays a short animation. The user chooses which one in Settings > Appearance > Animations
-(SELECT_, COMPLETE_ and LOST_ANIMATIONS below). The confetti of earlier versions is still
+When a roll ends, when the user clicks a card, when a character is completed, after Lost!, and
+when a checkpoint is reached (Checkpoint Roulette), the portrait plays a short animation. The user chooses which one in Settings > Appearance > Animations
+(SELECT_, COMPLETE_, LOST_ and CHECKPOINT_ANIMATIONS below). The confetti of earlier versions is still
 there as "Confetti (Legacy)" (the function confetti).
 
 MAIN PARTS (in the order they appear)
@@ -15,6 +15,8 @@ MAIN PARTS (in the order they appear)
    the time t (0 = start, 1 = end) and returns one complete frame. EFFECTS lists them with
    their length in seconds.
 5. Player: runs an animation on a canvas, frame after frame.
+6. The check marks on the cards (Checkpoint Roulette, Progress Lost): lose_ticks and
+   TICK_EFFECTS. They are small pictures that move over the grid, not frames of a portrait.
 
 HOW IT CONNECTS
 PortraitView (widgets.py) has a Player and makes the Stage from the pictures it shows;
@@ -51,10 +53,17 @@ COMPLETE_ANIMATIONS = [("embers", "Embers"), ("stamp", "Stamp"), ("tick", "Drawn
                        ("taken", "Taken by the Fog"), ("confetti", "Confetti (Legacy)"), ("off", "Off")]
 LOST_ANIMATIONS = [("hit", "Hit"), ("crack", "Cracked Glass"), ("slash", "Slash"),
                    ("heartbeat", "Heartbeat"), ("glitch", "Glitch"), ("drained", "Drained"), ("off", "Off")]
+CHECKPOINT_ANIMATIONS = [("flag", "Raised Flag"), ("shield", "Shield"), ("beacon", "Beacon"),
+                         ("fireworks", "Fireworks"), ("seal", "Golden Seal"),
+                         ("confetti", "Confetti (Legacy)"), ("off", "Off")]
+# Not on the portrait: what the check marks on the cards do when a loss opens them again.
+PROGRESS_ANIMATIONS = [("fall", "Falling Ticks"), ("shatter", "Shattered"), ("blown", "Blown Away"),
+                       ("fogged", "Lost in the Fog"), ("off", "Off")]
 # moment: (its choices, the one chosen at first). The main window keeps the user's choices in
-# select_animation, complete_animation and lost_animation.
+# select_animation, complete_animation, lost_animation, checkpoint_animation and progress_animation.
 CHOICES = {"select": (SELECT_ANIMATIONS, "shockwave"), "complete": (COMPLETE_ANIMATIONS, "embers"),
-           "lost": (LOST_ANIMATIONS, "hit")}
+           "lost": (LOST_ANIMATIONS, "hit"), "checkpoint": (CHECKPOINT_ANIMATIONS, "flag"),
+           "progress": (PROGRESS_ANIMATIONS, "fall")}
 QUICK = 2.2          # how much faster an animation plays after a click on a card
 FOG = (188, 198, 216)
 RED = (220, 38, 38)
@@ -428,6 +437,186 @@ def taken(st, t):
     return img
 
 
+def flag(st, t):
+    """A checkpoint is reached: a pole shoots up in front of the portrait, a green flag is
+    raised on it and waves, and a ring runs out when it arrives at the top."""
+    u, up, dark = st.unit, .42, seg(t, 0, .12) * (1 - seg(t, .82, 1))
+    img = st.full.copy()
+    img = Image.blend(img, st.variant(.45, .5), dark)
+    put_ring(img, st, seg(t, up, up + .4), GREEN, 6)
+    put_edge(img, st, GREEN_DARK, GREEN, dark)
+    level = 1 - seg(t, .82, 1)
+    low, high = st.cy + .36 * st.size, st.cy - .34 * st.size
+    x = st.cx - .17 * st.size
+    put_line(img, [(x, low), (x, low - (low - high) * max(.02, ease(seg(t, .02, .22))))], 4 * u, "#ffffff", level)
+    risen = seg(t, .16, up)
+    if risen > 0:
+        # The cloth: a wave runs from the pole to the free end, where it is strongest.
+        wide, tall = .44 * st.size, .27 * st.size
+        top = low - tall - 6 * u - (low - tall - 6 * u - high) * (1 - (1 - risen) ** 2)
+        edge = [(k / 14, .07 * tall * (1 + 2 * k / 14) * math.sin(k * .55 - t * 26)) for k in range(15)]
+        upper = [(x + wide * f, top + (w if f else 0)) for f, w in edge]
+        lower = [(px_, y + tall) for px_, y in reversed(upper)]
+        m = Image.new("L", (img.width * 2, img.height * 2), 0)
+        ImageDraw.Draw(m).polygon([(a * 2, b * 2) for a, b in upper + lower], fill=255)
+        img.paste(rgb(GREEN), (0, 0), faded(m.reduce(2), level * min(1, risen * 4)))
+        # Its white tick, moving with the cloth.
+        mx, my = x + wide * .5, top + tall * .5 + edge[7][1]
+        r = tall * .36
+        put_line(img, [(mx - .8 * r, my), (mx - .2 * r, my + .6 * r), (mx + .85 * r, my - .6 * r)],
+                 .3 * r, "#ffffff", level * seg(t, .3, up))
+    return img
+
+
+def put_shape(img, shape, size, x, y, colour, level=1.0):
+    """A stencil (L, square) in one colour, size x size pixels, with its middle at (x, y)."""
+    n = max(2, round(size))
+    if level > 0:
+        m = shape.resize((n, n), Image.BILINEAR, reducing_gap=2)
+        img.paste(rgb(colour), (round(x - n / 2), round(y - n / 2)), faded(m, level))
+
+
+def shield(st, t):
+    """A green shield comes down in front of the portrait, a light runs over it, and a ring
+    leaves the frame: everything behind it is safe."""
+    def shapes():
+        """The shield, and a smaller one for the area inside its rim."""
+        out = []
+        for grow in (1.0, .86):
+            pts = [(-.40, -.40), (0, -.50), (.40, -.40)]
+            for i in range(17):                  # the right side, down to the tip
+                p = i / 16
+                pts.append((.40 * (1 - p ** 2.4), -.10 + .60 * p))
+            pts += [(-x, y) for x, y in reversed(pts[3:])]
+            m = Image.new("L", (640, 640), 0)
+            ImageDraw.Draw(m).polygon([(320 + x * 600 * grow, 320 + y * 600 * grow) for x, y in pts], fill=255)
+            out.append(m.reduce(2))
+        return out
+    outer, inner = st.keep("shield", shapes)
+    out, land = 1 - seg(t, .8, 1), .2
+    img = Image.blend(st.full, st.variant(.45, .5), seg(t, 0, .12) * out)
+    put_ring(img, st, seg(t, land, .65), GREEN, 6)
+    put_edge(img, st, GREEN_DARK, GREEN, seg(t, .1, land) * out)
+    fall = seg(t, 0, land)
+    size = st.size * .74 * (1 + .7 * (1 - ease(fall)) - .05 * math.sin(math.pi * seg(t, land, .38)))
+    level = min(1, fall * 1.5) * out
+    put_shape(img, outer, size, st.cx, st.cy, "#d9fbe9", level)
+    put_shape(img, inner, size, st.cx, st.cy, GREEN_DARK, level)
+    # The light: a slanting stripe, only where the shield is.
+    p = seg(t, .3, .62)
+    if 0 < p < 1:
+        n = max(2, round(size))
+        m, x = Image.new("L", (n, n), 0), (p * 1.9 - .45) * n
+        ImageDraw.Draw(m).polygon([(x, 0), (x + .2 * n, 0), (x - .1 * n, n), (x - .3 * n, n)], fill=150)
+        m = ImageChops.multiply(m, inner.resize((n, n), Image.BILINEAR, reducing_gap=2))
+        img.paste((255, 255, 255), (round(st.cx - n / 2), round(st.cy - n / 2)), faded(m, out))
+    r = size * .2
+    pts = [(st.cx - r, st.cy - .1 * r), (st.cx - .25 * r, st.cy + .62 * r), (st.cx + r, st.cy - .75 * r)]
+    put_line(img, part_of(pts, max(.01, seg(t, .24, .42))), .34 * r, "#ffffff", level if t > .24 else 0)
+    return img
+
+
+def beacon(st, t):
+    """A beam of light shoots up through the portrait, with rising sparks, and fades."""
+    up, out = ease(seg(t, 0, .25)), 1 - seg(t, .6, 1)
+    img = Image.blend(st.full, st.variant(.55, .7), seg(t, 0, .12) * out)
+    low, high = st.cy + st.size / 2, st.cy - st.size / 2 - st.room
+    top = low - (low - high) * up
+
+    def beam():
+        """The light from left to right: bright in the middle, nothing at the edges."""
+        half = Image.linear_gradient("L").resize((128, 128)).transpose(Image.ROTATE_90)
+        m = Image.new("L", (256, 1))
+        m.paste(half.resize((128, 1)), (0, 0))
+        m.paste(half.resize((128, 1)).transpose(Image.FLIP_LEFT_RIGHT), (128, 0))
+        if m.getpixel((128, 0)) < m.getpixel((0, 0)):        # (whichever way the gradient ran)
+            m = ImageChops.invert(m)
+        return m
+    pulse = 1 + .12 * math.sin(t * 34)
+    for wide, colour, strength in ((.95, GREEN, .5), (.5, "#8ff0c8", .75), (.17, "#ffffff", .95)):
+        w, tall = max(2, round(st.size * wide * pulse)), max(1, round(low - top))
+        m = st.keep("beam", beam).resize((w, tall), Image.BILINEAR)
+        img.paste(rgb(colour), (round(st.cx - w / 2), round(top)), faded(m, strength * out))
+    put_edge(img, st, GREEN_DARK, GREEN, seg(t, 0, .15) * out)
+    put_ring(img, st, seg(t, .05, .6), GREEN, 5)
+    rng = random.Random(st.seed)
+    for i in range(34):
+        start, x0, big = rng.uniform(.05, .6), rng.uniform(-.42, .42), rng.uniform(5, 11)
+        p = seg(t, start, start + .38)
+        if 0 < p < 1:
+            d = max(3, round(big * st.unit * (1 - .5 * p)))
+            x, y = st.cx + x0 * st.size, low - p * (low - high)
+            img.paste((255, 255, 255) if i % 3 else (143, 240, 200), (round(x - d / 2), round(y - d / 2)),
+                      faded(st.keep(("spark", d), lambda n=d: soft_dot(n)), min(1, p * 6) * (1 - p)))
+    return img
+
+
+def fireworks(st, t):
+    """Five rockets burst one after the other in front of the darkened portrait."""
+    img = Image.blend(st.full, st.variant(.4, .6), seg(t, 0, .1) * (1 - seg(t, .82, 1)))
+    rng = random.Random(st.seed)
+    colours = (GREEN, ACCENT2, GOLD, "#ffffff", ACCENT)
+    for i, (x0, y0) in enumerate(((-.2, -.18), (.24, -.05), (-.04, .2), (-.3, .12), (.18, -.3))):
+        start, colour, big = .1 + i * .11, rgb(colours[i]), rng.uniform(.26, .36)
+        x, y = st.cx + x0 * st.size, st.cy + y0 * st.size
+        climb = seg(t, start - .1, start)
+        if 0 < climb < 1:                        # the rocket on its way up
+            y1 = y + (1 - ease(climb)) * .45 * st.size
+            put_line(img, [(x, y1 + .07 * st.size), (x, y1)], 2.4 * st.unit, "#ffffff", climb)
+        p = seg(t, start, start + .42)
+        if not 0 < p < 1:
+            continue
+        for k in range(22):
+            a = k * math.tau / 22 + i
+            far = (big * (.55 if k % 2 else 1)) * st.size * ease(p)
+            d = max(3, round(9 * st.unit * (1 - .55 * p)))
+            sx, sy = x + math.cos(a) * far, y + math.sin(a) * far + .1 * st.size * p * p
+            img.paste(colour if k % 3 else (255, 255, 255), (round(sx - d / 2), round(sy - d / 2)),
+                      faded(st.keep(("spark", d), lambda n=d: soft_dot(n)), (1 - p) ** .8))
+        if p < .3:                               # the flash in its middle
+            d = max(4, round(.3 * st.size * (1 - p)))
+            img.paste((255, 255, 255), (round(x - d / 2), round(y - d / 2)),
+                      faded(st.keep("dot", lambda: soft_dot(128)).resize((d, d), Image.BILINEAR), 1 - p / .3))
+    return img
+
+
+def seal(st, t):
+    """A golden seal is pressed onto the portrait: a short jolt, a golden ring, and it glints."""
+    def shapes():
+        """The disc with its wavy edge, the rim inside it, and the flag."""
+        wavy, rim, mark = (Image.new("L", (640, 640), 0) for _ in range(3))
+        ImageDraw.Draw(wavy).polygon([
+            (320 + math.cos(a) * r, 320 + math.sin(a) * r)
+            for a, r in ((k * math.tau / 240, 300 + 14 * math.cos(k * math.tau / 15)) for k in range(240))], fill=255)
+        ImageDraw.Draw(rim).ellipse([80, 80, 560, 560], outline=255, width=14)
+        d = ImageDraw.Draw(mark)
+        d.rounded_rectangle([228, 170, 256, 480], radius=12, fill=255)
+        d.polygon([(256, 184), (438, 254), (256, 326)], fill=255)
+        return [m.reduce(2) for m in (wavy, rim, mark)]
+    wavy, rim, mark = st.keep("seal", shapes)
+    land, out = .16, 1 - seg(t, .8, 1)
+    fall, after = seg(t, 0, land), seg(t, land, .42)
+    jolt = math.sin(t * 90) * 3 * st.unit * (1 - after) if t >= land and after < 1 else 0
+    img = st.back.copy()
+    put_ring(img, st, seg(t, land, .7), GOLD, 7)
+    put_portrait(img, st, dx=jolt, dy=jolt * .5)
+    if jolt == 0:
+        put_edge(img, st, "#b45309", GOLD, seg(t, .3, .42) * out)
+    size, level = st.size * .56 * (1 + 1.5 * (1 - fall ** 2)), min(1, fall * 1.5) * out
+    x, y = st.cx + jolt, st.cy + jolt * .5
+    put_shape(img, wavy, size * 1.04, x + 2 * st.unit, y + 4 * st.unit, "#000000", level * .45)    # its shadow
+    put_shape(img, wavy, size, x, y, "#d99a1c", level)
+    put_shape(img, rim, size, x, y, "#ffe3a0", level)
+    put_shape(img, mark, size, x, y, "#fff6dc", level)
+    for i, (dx, dy) in enumerate(((-.17, -.16), (.2, .06), (.03, -.24))):          # glints
+        p = seg(t, .38 + i * .12, .56 + i * .12)
+        if 0 < p < 1:
+            d = max(4, round(24 * st.unit * math.sin(math.pi * p)))
+            img.paste((255, 255, 255), (round(x + dx * st.size - d / 2), round(y + dy * st.size - d / 2)),
+                      faded(st.keep("dot", lambda: soft_dot(128)).resize((d, d), Image.BILINEAR), out))
+    return img
+
+
 def hit(st, t):
     """The portrait is knocked about and flashes red."""
     k = 1 - seg(t, 0, .8)
@@ -582,20 +771,23 @@ def drained(st, t):
 EFFECTS = {"shockwave": (shockwave, .8), "fog": (fog_reveal, 1.3), "trace": (light_trace, 1.0),
            "shine": (shine, .8), "embers": (embers, 1.7), "stamp": (stamp, 1.1),
            "tick": (drawn_tick, 1.3), "taken": (taken, 1.8),
+           "flag": (flag, 1.7), "shield": (shield, 1.5), "beacon": (beacon, 1.6),
+           "fireworks": (fireworks, 1.8), "seal": (seal, 1.5),
            "hit": (hit, .65), "crack": (crack, 1.4), "slash": (slash, 1.0), "heartbeat": (heartbeat, 1.2),
            "glitch": (glitch, .8), "drained": (drained, 1.6)}
 
 
 # ---------- The confetti of earlier versions ----------
 CONFETTI = {"select": [ACCENT, ACCENT2, GOLD, "#ffffff", "#ff5fa2"],      # the colours
-            "complete": [GREEN, GREEN_DARK, "#a7f3d0", GOLD, "#ffffff"]}
+            "complete": [GREEN, GREEN_DARK, "#a7f3d0", GOLD, "#ffffff"],
+            "checkpoint": [GREEN, "#a7f3d0", ACCENT2, "#ffffff"]}
 CONFETTI_SECONDS = 0.9
 
 
 def confetti(canvas, ox, oy, moment, scale, count=48):
     """`count` small squares fly out of (ox, oy) on a canvas and fall down.
 
-    moment: "select" or "complete" (the colours). scale: size and speed; the display scaling for
+    moment: "select", "complete" or "checkpoint" (the colours). scale: size and speed; the display scaling for
     the big portrait, less for the preview. Each burst gets its own random tag (on top of the
     shared "confetti" tag), so several bursts can run at once and each one deletes only its own
     pieces at the end.
@@ -691,3 +883,129 @@ class Player:
         except tk.TclError:
             pass
         self.job = self.photo = self.stage = self.key = None
+
+
+# ---------- 6. The check marks on the cards ----------
+# Every effect gets the badge (a Pillow picture, RGBA) and returns (pictures, move): pictures are
+# Pillow images, and move(t, i, seed) says for the time t (seconds) which of them check mark number
+# i shows and where: [(picture number, dx, dy), ...], always the same number of them; dx and dy in
+# units (theme.SCALE pixels), from its place on the card.
+def ticks_fall(badge):
+    """They hop up a little and fall down, faster and faster."""
+    def move(t, _i, seed):
+        """One check mark, a little later or earlier than the others."""
+        rng = random.Random(seed)
+        drift, t = rng.uniform(-60, 60), max(0.0, t - rng.uniform(0, .18))
+        return [(0, drift * t, 1500 * t * t - 260 * t)]
+    return [badge], move
+
+
+def ticks_shatter(badge):
+    """They tremble, break into six pieces, and the pieces fly apart and fall."""
+    n, parts = badge.width, []
+    for k in range(6):                           # pieces like those of a cake
+        m = Image.new("L", badge.size, 0)
+        ImageDraw.Draw(m).pieslice([-n, -n, 2 * n, 2 * n], k * 60 + 8, k * 60 + 68, fill=255)
+        piece = Image.new("RGBA", badge.size, (0, 0, 0, 0))
+        piece.paste(badge, (0, 0), ImageChops.multiply(m, badge.getchannel("A")))
+        parts.append(piece)
+
+    def move(t, _i, seed):
+        """The six pieces of one check mark; together until it breaks."""
+        rng, out = random.Random(seed), []
+        burst = .22 + rng.uniform(0, .16)
+        shake, after = math.sin(t * 110) * 1.6 if t < burst else 0.0, max(0.0, t - burst)
+        for k in range(6):
+            a, speed = math.radians(k * 60 + 38), rng.uniform(90, 190)
+            out.append((k, shake + math.cos(a) * speed * after,
+                        math.sin(a) * speed * after - 90 * after + 1300 * after * after))
+        return out
+    return parts, move
+
+
+def ticks_blown(badge):
+    """A gust of wind takes them, one after the other, and they tumble away to the right."""
+    turns = [badge.rotate(-15 * k, Image.BICUBIC) for k in range(24)]
+
+    def move(t, i, seed):
+        """One check mark: it wobbles before it lets go."""
+        rng = random.Random(seed)
+        start = .1 + min(.35, i * .03) + rng.uniform(0, .08)
+        after = max(0.0, t - start)
+        turn = int(after * 34) % 24 if after else (round(math.sin(t * 60)) % 24)
+        return [(turn, 2600 * after * after, -45 * after + math.sin(after * 14 + i) * 12 * min(1, after * 5))]
+    return turns, move
+
+
+def ticks_fogged(badge):
+    """Fog closes around them, and when it has gone they have gone too."""
+    n, frames, count = badge.width, [], 18
+    room = n * 3
+    dot = soft_dot(room)
+    for k in range(count):
+        p = k / (count - 1)
+        img = Image.new("RGBA", (room, room), FOG + (0,))
+        here = badge.copy()
+        here.putalpha(faded(badge.getchannel("A"), 1 - seg(p, .25, .6)))
+        img.alpha_composite(here, ((room - n) // 2, (room - n) // 2))
+        d = max(2, round(room * (.5 + .5 * p)))
+        puff = Image.new("RGBA", (room, room), FOG + (0,))
+        m = Image.new("L", (room, room), 0)
+        m.paste(faded(dot.resize((d, d), Image.BILINEAR), math.sin(math.pi * min(1, p * 1.02)) ** .6),
+                ((room - d) // 2, (room - d) // 2))
+        puff.putalpha(m)
+        img.alpha_composite(puff)
+        frames.append(img)
+
+    def move(t, _i, seed):
+        """One check mark; the fog rises slowly while it fades."""
+        t = max(0.0, t - random.Random(seed).uniform(0, .25))
+        return [(min(count - 1, int(t / .85 * count)), 4 * math.sin(t * 5), -14 * t)]
+    return frames, move
+
+
+# key: (function, length in seconds)
+TICK_EFFECTS = {"fall": (ticks_fall, 1.2), "shatter": (ticks_shatter, 1.2), "blown": (ticks_blown, 1.3),
+                "fogged": (ticks_fogged, 1.15)}
+
+
+def lose_ticks(canvas, key, spots, badge, scale):
+    """Plays the effect key of TICK_EFFECTS on a canvas.
+
+    spots: [(x, y)], the middle of every check mark, on the canvas. badge: its picture (Pillow,
+    RGBA). scale: pixels per unit. All pictures have the canvas tag "drop"; when they are deleted
+    (the grid was drawn again) it ends. A new one replaces the old one.
+    """
+    canvas.delete("drop")
+    if not spots:
+        return
+    effect, seconds = TICK_EFFECTS[key]
+    pictures, move = effect(badge)
+    photos = [ImageTk.PhotoImage(p) for p in pictures]
+    canvas.tick_photos = photos                  # keeps them alive while they are shown
+    ticks = []
+    for i, (x, y) in enumerate(spots):
+        seed = random.random()
+        ticks.append((i, x, y, seed, [
+            [canvas.create_image(x + dx * scale, y + dy * scale, image=photos[n], tags="drop"), n]
+            for n, dx, dy in move(0.0, i, seed)]))
+    start = time.monotonic()
+
+    def step():
+        """One frame; the time decides what it shows."""
+        t = time.monotonic() - start
+        try:
+            if t >= seconds or not ticks or not canvas.find_withtag(ticks[0][4][0][0]):
+                if canvas.tick_photos is photos:
+                    canvas.delete("drop")
+                return
+            for i, x, y, seed, items in ticks:
+                for shown, (n, dx, dy) in zip(items, move(t, i, seed)):       # [item, picture number]
+                    canvas.coords(shown[0], x + dx * scale, y + dy * scale)
+                    if shown[1] != n:
+                        shown[1] = n
+                        canvas.itemconfigure(shown[0], image=photos[n])
+            canvas.after(16, step)
+        except tk.TclError:                      # the window was closed
+            pass
+    canvas.after(16, step)

@@ -42,7 +42,7 @@ class DropDowns(unittest.TestCase):
     def test_choosing_with_the_mouse(self):
         app = self.app
         menu = self.opened(app.mode_button)
-        self.assertEqual([e[2] for e in menu.entries], [True, False], "a check mark on the open one")
+        self.assertEqual([e[2] for e in menu.entries], [True, False, False], "a check mark on the open one")
         self.click(menu, 1)
         self.assertEqual(app.mode.key, "matchpoint")
         self.assertFalse(menu.winfo_exists())
@@ -68,9 +68,9 @@ class DropDowns(unittest.TestCase):
     def test_keyboard(self):
         app = self.app
         menu = self.opened(app.mode_button)
-        for key in ("Down", "Down", "Down", "Return"):       # begins at the open one, stops at the end
+        for key in ("Down", "Down", "Down", "Down", "Return"):       # begins at the open one, stops at the end
             menu.on_key(type("Event", (), {"keysym": key})())
-        self.assertEqual(app.mode.key, "matchpoint")
+        self.assertEqual(app.mode.key, "checkpoint")
 
     def test_many_lists_scroll(self):
         app = self.app
