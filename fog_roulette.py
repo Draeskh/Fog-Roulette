@@ -45,10 +45,11 @@ WHAT THE APP DOES
   Options, all with a shortcut on the
   portrait: Completion Required (padlock: stay on the character until it won), Losses Cost
   Checkpoints ("-C": a loss can take a checkpoint), Own Checkpoints (flag: you set them with a
-  button on the portrait, 3 per run) and Growing Distance (steps: 5, 6, 7 ... characters).
+  button above the shortcuts, 3 per run) and Growing Distance (steps: 5, 6, 7 ... characters).
   Matchpoint Required (the tennis ball next to the dice): several wins complete a character.
   A second click turns it into "-1", Losses Cost Wins: a loss takes only one win, and at 0 wins
-  everything since the checkpoint. A third click switches both off.
+  everything since the checkpoint. A third click switches both off. The portrait then has two
+  small bars: the wins, and the checkpoints underneath.
 - Choosing characters, in every gamemode (the button in the lower left corner of the portrait, or
   Settings > Gameplay): Rolling (dice); In Order (crossed out dice: the first character of the
   grid begins, in whatever way it is sorted, and the next one is selected when it is completed;

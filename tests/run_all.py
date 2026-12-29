@@ -101,8 +101,8 @@ def main():
         note(job, run_class(job[0], job[1], i, run))
     for i, (job, first) in enumerate(again, len(jobs)):
         out, code, seconds = run_class(job[0], job[1], i, run)
-        if code:
-            out = f"{first[0]}\n--- the second try, alone ---\n{out}"
+        # The first try stays in the log: it says what a busy PC (or a real mistake) did to it.
+        out = f"{first[0]}\n--- the second try, alone (only this one counts) ---\n{out}"
         note(job, (out, code, seconds), "  (second try, alone)")
 
     failed, log, total = [], [], 0
@@ -121,7 +121,8 @@ def main():
     end = (f"{total} tests in {time.time() - start:.0f} s: "
            + ("everything passed." if not failed else f"FAILED in {', '.join(failed)}."))
     if again:
-        end += f" ({len(again)} needed a second try.)"
+        names = ", ".join(f"{os.path.basename(j[0])[5:-3]} / {j[1]}" for j, _first in again)
+        end += f"\nA second try was needed for: {names}."
     with open(os.path.join(HERE, "last_run.txt"), "w", encoding="utf-8") as f:
         f.write("\n".join(log) + f"\n{end}\n")
     print("\n" + end)

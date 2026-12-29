@@ -207,9 +207,13 @@ class Gamemode:
         """Each gamemode: the text on that small bar."""
         return f"{have} / {needed}  {'Win' if needed == 1 else 'Wins'}"
 
+    def second_bar(self):
+        """Each gamemode: (value, maximum, text) of one more bar below that one, or None."""
+        return None
+
     def portrait_button(self):
-        """Each gamemode: (kind, text, enabled) of a button to the left of that small bar, or None.
-        A click calls toggle_shortcut(kind)."""
+        """Each gamemode: (kind, text, enabled) of a button above the shortcuts in the lower right
+        corner, or None; the text may have two lines. A click calls toggle_shortcut(kind)."""
         return None
 
     def card_badge(self, name):

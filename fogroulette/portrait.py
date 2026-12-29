@@ -10,8 +10,8 @@ WHAT THIS FILE IS FOR
 
 HOW IT CONNECTS
 What the shortcuts, the small bar and the texts say comes from the open gamemode (app.mode:
-shortcuts, pick_shortcut, portrait_button, wins_bar, status_text ... in gamemodes.py). Everything
-is drawn on a tk.Canvas with pictures from graphics.py, as explained at the top of widgets.py,
+shortcuts, pick_shortcut, portrait_button, wins_bar, second_bar, status_text ... in
+gamemodes.py). Everything is drawn on a tk.Canvas with pictures from graphics.py, as explained at the top of widgets.py,
 where the general controls are.
 """
 import math
@@ -202,7 +202,9 @@ class PortraitView(tk.Canvas):
     (Completed / Not completed yet / ROLLING...), the styles button (top right, when the
     character has alternate pictures) and two small shortcut buttons (lower right) of
     the open gamemode (Roulette: lives and completion tracking on or off). Gamemodes that count
-    wins get a small bar with them under the chip (wins_bar in gamemodes.py). Also
+    wins get a small bar with them under the chip (wins_bar in gamemodes.py), and Checkpoint
+    Roulette can have a second one below it (second_bar) and the Set Checkpoint button above the
+    shortcuts (portrait_button). Also
     plays the animations for a selected or completed character (animate, animations.py), the
     confetti of earlier versions (burst) and the short animation of the wins bar (wins_changed).
     grid.show_character calls show(); everything is drawn in redraw().
@@ -233,6 +235,8 @@ class PortraitView(tk.Canvas):
         self.player = Player(self, restack=lambda: self.tag_raise("anim", "base"))
         self.parts = None                          # the pictures of the portrait (see redraw)
         self.anim_for = None                       # what the running animation shows (look)
+        self.second_at, self.second_img = (0, 0), None     # the same for the bar below it (second_bar)
+        self.second_anim = None                    # like win_anim, for that one
         self.win_anim = None                       # wins bar: (start time, character, wins, +1 or -1)
         self.bind("<Configure>", lambda e: self.redraw())
         self.bind("<Button-1>", self.on_click)
@@ -294,10 +298,12 @@ class PortraitView(tk.Canvas):
 
         The picture is at least 48 px and at most 340 px, keeps 32 px free on each side, and
         leaves room below it for the name plate, the status chip and (when the gamemode has one)
-        the wins bar. The whole block (picture + name + chip + bar) is centred vertically. Used by redraw and burst.
+        the wins bar and a second one. The whole block (picture + name + chip + bar) is centred vertically. Used by redraw and burst.
         """
         # The portrait shrinks to whatever height is left (with room for name + status below)
         bar = px(36) if self.app.mode.wins_bar(None) else 0
+        if self.app.mode.second_bar():
+            bar += px(34)
         size = int(max(px(48), min(w - px(64), h - px(124) - bar, px(340))))
         content = size + px(100) + bar   # portrait + name + status chip + wins bar
         return size, w // 2, max(px(12), (h - content) // 2)
@@ -366,7 +372,12 @@ class PortraitView(tk.Canvas):
         ny = top + size + px(34)                    # centre of the name plate
         ph = px(42)                                 # name plate, tinted like the picture frame
         # As wide as the name plus room for the rivets, at least 170 px, at most the card
-        pw = int(min(w - px(24), max(px(170), self.f_name.measure(title) + px(84))))
+        # (narrower when the button above the shortcuts would touch it).
+        ss, button = px(30), self.app.mode.portrait_button()
+        bw, bh = 2 * ss + px(8), px(38)             # as wide as two shortcuts
+        bx, by = w - px(14) - bw, h - px(14) - 2 * (ss + px(8)) - bh
+        free = px(24) if not button or ny + ph // 2 < by else 2 * (px(14) + bw + px(8))
+        pw = int(min(w - free, max(px(170), self.f_name.measure(title) + px(84))))
         add(nameplate_img(pw, ph, px(11), self.colors[0], self.colors[1], px(3)), cx, ny)
         tw = pw - 2 * (px(16) + px(12))             # text width: the plate minus both ends
         # Font sizes 21 down to 12 are tried (range stops before 11)
@@ -408,26 +419,23 @@ class PortraitView(tk.Canvas):
         wins = self.app.mode.wins_bar(self.name)
         if wins:                                   # the wins bar, like a second chip below it
             self.bar_at = (cx, cyy + px(34))
+            self.second_at = (cx, self.bar_at[1] + px(34))
             self.draw_wins_bar(wins)
-            button = self.app.mode.portrait_button()
-            if button:                             # Set Checkpoint, in the lower left corner
-                kind, label, on = button
-                bw, bh = px(118), px(30)
-                bx, by = px(14), min(self.bar_at[1] - bh // 2, h - px(14) - bh)
-                fill, fg = (lighten(GREEN_DARK, .14 if self.short_hover == kind else 0), TEXT) if on else (CARD, DIM)
-                add(rounded_img(bw, bh, px(10), fill), bx, by, "nw")
-                self.create_text(bx + bw / 2, by + bh / 2, text=label, fill=fg, font=font(11, True), tags="ui")
-                if on:
-                    self.short_rects[kind] = (bx, by, bx + bw, by + bh)
+            self.draw_second_bar()
+        if button:                                 # Set Checkpoint, above the four shortcuts
+            kind, label, on = button
+            fill, fg = (lighten(GREEN_DARK, .14 if self.short_hover == kind else 0), TEXT) if on else (CARD, DIM)
+            add(rounded_img(bw, bh, px(10), fill), bx, by, "nw")
+            self.create_text(bx + bw / 2, by + bh / 2, text=label, fill=fg, font=font(9, True),
+                             justify="center", tags="ui")
+            if on:
+                self.short_rects[kind] = (bx, by, bx + bw, by + bh)
         # The gamemode's shortcut buttons: 30 px, 14 px from the lower-right corner, 8 px apart,
         # drawn from right to left (Roulette: the trophy on the right, the heart to its left).
         # More than three would reach into the wins bar: then there are two in each row.
-        ss = px(30)
         pick = self.app.mode.pick_shortcut()
         if pick:                                   # lower left corner: how characters are chosen
             sx, sy = px(14), h - px(14) - ss
-            if self.app.mode.portrait_button():
-                sy = min(sy, self.bar_at[1] - px(15) - ss - px(6))      # above Set Checkpoint
             self.short_rects["pick"] = (sx, sy, sx + ss, sy + ss)
             add(shortcut_img(pick, ss, True, self.short_hover == "pick"), sx, sy, "nw")
             side = self.app.mode.side_shortcut()
@@ -504,32 +512,43 @@ class PortraitView(tk.Canvas):
         self.after(170, off)
 
     def draw_wins_bar(self, wins):
-        """Draws the wins bar at self.bar_at. wins: (wins, wins needed).
+        """Draws the wins bar at self.bar_at. wins: (wins, wins needed)."""
+        label = self.app.mode.wins_bar_text(*wins)
+        self.bar_img = self.draw_bar("winsbar", self.bar_at, wins, label, self.win_anim)
+
+    def draw_second_bar(self):
+        """Draws the bar below it at self.second_at, when the gamemode has one (second_bar)."""
+        self.delete("secondbar")
+        bar = self.app.mode.second_bar()
+        if bar:
+            self.second_img = self.draw_bar("secondbar", self.second_at, bar[:2], bar[2], self.second_anim)
+
+    def draw_bar(self, tag, at, values, label, anim):
+        """Draws one of the two small bars (its canvas items get this tag) and returns its picture,
+        which the caller has to keep. at: its centre. values: (value, maximum). anim: win_anim or
+        second_anim.
 
         Right after a change (wins_changed) it is drawn in motion. A win: the new part fills up,
         the whole bar lights up and swells a little, and "+1" rises next to it and fades. A
         lost win: the part drains away, the bar turns red and trembles, and "-1" sinks down (or
         more, when a loss in Checkpoint Roulette takes several characters).
         """
-        self.delete("winsbar")
-        (cx, by), (have, needed) = self.bar_at, wins
-        label = self.app.mode.wins_bar_text(have, needed)
-        # Narrower next to a button (portrait_button), so the two do not touch.
-        least = px(138) if self.app.mode.portrait_button() is None else px(94)
-        bw, bh = max(least, self.f_bar.measure(label) + px(26)), px(26)
+        self.delete(tag)
+        (cx, by), (have, needed) = at, values
+        bw, bh = max(px(138), self.f_bar.measure(label) + px(26)), px(26)
         c1, c2 = (GREEN_DARK, GREEN) if have >= needed else (ACCENT, ACCENT2)
-        p = self.win_progress(have)
+        p = self.win_progress(have, anim)
         if p is None:
             img = wins_bar_img(bw, bh, have, needed, c1, c2)
         else:
             fill = 1 - (1 - min(1.0, p / 0.55)) ** 3           # quick at first, then slower
             glow = math.sin(math.pi * p)                       # up and down again: 0, 1, 0
-            if self.win_anim[3] > 0:
+            if anim[3] > 0:
                 shown, grow, dx = have - 1 + fill, glow, 0
                 c1, c2 = lighten(c1, .4 * glow), lighten(c2, .4 * glow)
                 sign, colour, y = "+1", ACCENT2, by - round(px(20) * p)
             else:
-                lost = -self.win_anim[3]
+                lost = -anim[3]
                 shown, grow, dx = have + lost * (1 - fill), 0, round(math.sin(p * 40) * px(4) * (1 - p) ** 2)
                 red = min(1.0, (1 - p) * 1.6)                  # red at once, then slowly normal
                 c1, c2 = mix(c1, LIFE_DARK, red), mix(c2, LIFE_RED, red)
@@ -539,42 +558,51 @@ class PortraitView(tk.Canvas):
             img = wins_bar_img.__wrapped__(bw + 2 * round(px(5) * grow), bh + 2 * round(px(2) * grow),
                                            shown, needed, c1, c2)
             self.create_text(cx - bw // 2 - px(24), y, text=sign, font=font(14, True),
-                             fill=mix(colour, SURFACE, max(0.0, p - .5) * 2), tags=("ui", "winsbar"))
+                             fill=mix(colour, SURFACE, max(0.0, p - .5) * 2), tags=("ui", tag))
             cx += dx
-        self.bar_img = img                                     # keeps the picture alive
-        self.create_image(cx, by, image=img, tags=("ui", "winsbar"))
+        self.create_image(cx, by, image=img, tags=("ui", tag))
         self.create_text(cx, by, text=label,
-                         fill=TEXT, font=font(11, True), tags=("ui", "winsbar"))
+                         fill=TEXT, font=font(11, True), tags=("ui", tag))
+        return img
 
-    def wins_changed(self, change):
+    def wins_changed(self, change, second=False):
         """The short animation of the wins bar: change +1 after a win that does not complete the
         character yet (a completed one gets the animation chosen in Settings instead), -1 when a
-        loss took a win. In Checkpoint Roulette it counts characters, and a loss can take several. Called by the gamemode after the win was counted; without a wins bar
-        nothing happens."""
-        wins = self.app.mode.wins_bar(self.name)
-        if wins:
-            running, self.win_anim = self.win_anim, (time.monotonic(), self.name, wins[0], change)
-            if running is None:
-                self._wins_step()
+        loss took a win. In Checkpoint Roulette it counts characters, and a loss can take several. Called by the gamemode after the win was
+        counted. second: the bar below it (second_bar). Without that bar nothing happens."""
+        mode = self.app.mode
+        bar = mode.second_bar() if second else mode.wins_bar(self.name)
+        if not bar:
+            return
+        running = self.win_anim or self.second_anim
+        anim = (time.monotonic(), self.name, bar[0], change)
+        if second:
+            self.second_anim = anim
+        else:
+            self.win_anim = anim
+        if running is None:
+            self._wins_step()
 
-    def win_progress(self, have):
-        """How far the wins bar animation is (0..1), or None when none is running. It ends
-        early when another character or number of wins is shown (a roll, Undo)."""
-        if self.win_anim is None:
+    def win_progress(self, have, anim):
+        """How far the animation anim of a small bar is (0..1), or None when none is running. It
+        ends early when another character or number is shown (a roll, Undo)."""
+        if anim is None:
             return None
-        start, name, wins, _change = self.win_anim
+        start, name, wins, _change = anim
         p = (time.monotonic() - start) / WINS_BAR_SECONDS
         return p if p < 1 and (name, wins) == (self.name, have) else None
 
     def _wins_step(self):
-        """One frame of the wins bar animation; repeats every 16 ms until it is over."""
-        wins = self.app.mode.wins_bar(self.name)
-        running = bool(wins) and self.win_progress(wins[0]) is not None
-        if not running:
+        """One frame of the animations of the small bars; repeats every 16 ms until both are over."""
+        wins, second = self.app.mode.wins_bar(self.name), self.app.mode.second_bar()
+        if not wins or self.win_progress(wins[0], self.win_anim) is None:
             self.win_anim = None
+        if not second or self.win_progress(second[0], self.second_anim) is None:
+            self.second_anim = None
         if wins and self.find_withtag("winsbar"):
             self.draw_wins_bar(wins)
-        if running:
+            self.draw_second_bar()
+        if self.win_anim or self.second_anim:
             self.after(16, self._wins_step)
 
     def burst(self, moment):

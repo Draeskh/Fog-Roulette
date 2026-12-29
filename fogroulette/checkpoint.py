@@ -24,12 +24,13 @@ ITS OPTIONS (Settings > Gameplay; the switches are also on the portrait)
 - Losses Cost Checkpoints ("-C"): a loss right after a checkpoint, with nothing else to lose,
   takes the checkpoint itself and opens its characters.
 - Own Checkpoints (flag): none are set for you. You have a few per run (3) and set them with the
-  Set Checkpoint button on the portrait. A used one only comes back with Reset.
+  Set Checkpoint button above the shortcuts on the portrait. A used one only comes back with Reset.
 - Matchpoint Required: a character needs several wins (3) to be completed, as in Matchpoint
   Roulette. A loss then also takes the wins of characters that are only partly done: everything
-  since the last checkpoint is lost. With Losses Cost Wins a
-  loss is softer: it takes one win of the character, and only at 0 wins everything is lost. The small bar shows the wins, and the status text the way to
-  the next checkpoint. The button next to the dice goes through all three: off (grey ball), on
+  since the last checkpoint is lost. With Losses Cost Wins a loss is softer: it takes one win of
+  the character, and only at 0 wins everything is lost. The small bar on the portrait shows the
+  wins then, and a second one below it the way to the next checkpoint (or, with Own Checkpoints,
+  how many are left). The button next to the dice goes through all three: off (grey ball), on
   (ball), and on with Losses Cost Wins ("-1").
 - Growing Distance (steps): every checkpoint is one character further than the one before.
   It cannot be combined with Own Checkpoints; switching one on switches the other off.
@@ -335,13 +336,16 @@ class Checkpoint(Roulette):
         """Under the name: completed, and safe or not."""
         if done:
             return "At Risk" if self.current and self.risk_shown(self.current) else "Completed"
-        # With Matchpoint Required the small bar shows the wins, so the way to the checkpoint is here
-        return self.checkpoint_text() if self.wins_needed and self.current else "Not completed yet"
+        return "Not completed yet"
 
     def wins_bar(self, name):
         """The small bar on the portrait: the way to the next checkpoint, or with Matchpoint
         Required the wins of character name."""
         return (self.shown_wins(name), self.wins_needed) if self.wins_needed else self.checkpoint_way()
+
+    def second_bar(self):
+        """Below the wins of Matchpoint Required: the way to the next checkpoint."""
+        return (*self.checkpoint_way(), self.checkpoint_text()) if self.wins_needed else None
 
     def checkpoint_way(self):
         """(characters completed since the last checkpoint, how many it takes); with Own Checkpoints
@@ -369,10 +373,10 @@ class Checkpoint(Roulette):
         return f"{have} / {needed} to " + ("Checkpoint" if self.to_finish() > self.needed() else "the End")
 
     def portrait_button(self):
-        """Set Checkpoint, next to the small bar; only with Own Checkpoints."""
+        """Set Checkpoint, above the four shortcuts; only with Own Checkpoints."""
         if not self.own_checkpoints:
             return None
-        return "place", "Set Checkpoint", bool(self.risk_in_play() and self.own_left() and not self.all_done())
+        return "place", "Set\nCheckpoint", bool(self.risk_in_play() and self.own_left() and not self.all_done())
 
     def on_double_click(self, name):
         """As in Roulette, but a safe character stays completed."""
@@ -427,8 +431,8 @@ class Checkpoint(Roulette):
         bar moves up too."""
         if self.set_a_checkpoint(name):
             return self.app.animate("checkpoint")
-        if not self.own_checkpoints and not self.wins_needed:
-            self.app.portrait.wins_changed(+1)
+        if not self.own_checkpoints and self.is_done(name):
+            self.app.portrait.wins_changed(+1, second=bool(self.wins_needed))
         return super().celebrate(name)
 
     def win_note(self, name):
@@ -493,11 +497,10 @@ class Checkpoint(Roulette):
         self.app.sound.play("progress_lost" if gone else "lost")
         seconds = self.app.animate("lost")
         self.app.drop_ticks(spots, safe=took_checkpoint)
-        if self.wins_needed:
-            if partly.get(name):
-                self.app.portrait.wins_changed(-min(partly[name], self.wins_needed))
-        elif gone and not took_checkpoint and not self.own_checkpoints:
-            self.app.portrait.wins_changed(-len(gone))
+        if self.wins_needed and partly.get(name):
+            self.app.portrait.wins_changed(-min(partly[name], self.wins_needed))
+        if gone and not took_checkpoint and not self.own_checkpoints:
+            self.app.portrait.wins_changed(-len(gone), second=bool(self.wins_needed))
         note = f" \u00b7 {self.characters_text(len(gone))} open again" if gone else ""
         if lost_wins:
             note += f" \u00b7 {lost_wins} win{'' if lost_wins == 1 else 's'} gone"

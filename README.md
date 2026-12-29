@@ -38,6 +38,7 @@ While Rolling*.
   (orange tick).
   - *Checkpoint Distance:* how many characters it takes.
   - *Matchpoint Required:* a character needs several wins (3 by default) to be completed.
+    The portrait shows its wins, with the checkpoints underneath.
   - *Losses Cost Wins:* with that, a loss only takes one win; at 0 wins you fall back to the
     checkpoint.
   - *Completion Required:* you stay on a character until you win with it.
