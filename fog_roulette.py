@@ -20,12 +20,28 @@ WHAT THE APP DOES
 - Only one copy of the app runs at a time; starting it again brings the open window forward.
 - The text uses Roboto Bold by default (bundled in fogroulette\fonts, nothing to install);
   another font can be chosen in Settings > Appearance (applies after a restart).
+- Every resource location (folder or zip) needs a resource file, fog_roulette.json. It is read
+  first; without it, or when it says "fog_roulette_resource": false, nothing else is read. It also
+  says the resource type - characters, perks, equipment, addons, a type of your own, or several in
+  their own subfolders - and
+  can hold a name, game, version, author and description. Settings > Resources > Create Resource
+  File makes it (resources.py explains every entry).
+- Lists get the types in them as tags by themselves. A gamemode has slots (all three have
+  one), and every slot takes one or more types: only characters at first, Settings > Gameplay >
+  Resource Types changes it. Only lists with a chosen type are offered, and only that part of a
+  mixed list is shown. All
+  Characters, All Perks, All Equipment and All Add-Ons hold everything of their type. Settings >
+  Resources > Custom Resource Types makes more types (e.g. Maps), which work the same way. Resource Tags (Settings >
+  Appearance, off by default) shows the type on every card.
+- Games: the drop-down in the upper left corner. All Games shows everything; every "game" in a
+  resource file is an entry of its own. With a game chosen, only its characters (perks ...) are shown and rolled,
+  and only lists with something of it are offered. The progress of a list is the same in every game.
 - Name every image like "01 The Trapper.png": a number from 0 to 10000, a space (or
   underscore, dash, dot), then the name. The number only sets the order, by its value (2
   comes before 10; 1, 01 and 001 all work). It is shown as "The Trapper". Images named
   differently are skipped.
 - Every .zip in %APPDATA%\FogRoulette\resources (your resources folder) is loaded
-  automatically as a location by itself (Settings > Characters > Open Resources Folder).
+  automatically as a location by itself (Settings > Resources > Open Resources Folder).
   build_exe.bat builds them into the program, where they are read as built-in zips (see
   Program). Any location can be disabled in Settings without losing its progress.
 - Alternate styles: a subfolder called alternates next to the images. "01 The Trapper.png"
@@ -34,8 +50,9 @@ WHAT THE APP DOES
   button on a character.
 - Gamemodes: the drop-down above the main portrait. A gamemode is a set of rules: the buttons
   and bars under the portrait, its own settings, progress, selected character and Statistics.
-  Lists and excluded characters are the same in every gamemode. There are three:
-  Roulette, described in the next points, Matchpoint Roulette and Checkpoint Roulette.
+  Lists and excluded characters are the same in every gamemode. There are four:
+  Roulette, described in the next points, Matchpoint Roulette, Checkpoint Roulette and Loadout
+  Randomizer.
 - Matchpoint Roulette: like Roulette, but a character needs several wins (3 by default) to be
   completed. A small bar in the portrait and a badge on the cards show its wins. Options:
   Losses Cost Wins (the "-1" on the portrait: a loss takes a win; only at 0 wins a life), and Completion Required (the
@@ -50,7 +67,26 @@ WHAT THE APP DOES
   A second click turns it into "-1", Losses Cost Wins: a loss takes only one win, and at 0 wins
   everything since the checkpoint. A third click switches both off. The portrait then has two
   small bars: the wins, and the checkpoints underneath.
-- Choosing characters, in every gamemode (the button in the lower left corner of the portrait, or
+- Loadout Randomizer: Roll All picks a character (the big portrait), then four perks (below it) and two
+  add-ons (next to it). Only add-ons with the tag of that character are picked (see the next point).
+  Roll Character, Roll Add-Ons and Roll Perks roll only that part. Another character clears the
+  add-ons; the perks stay. Each card has a little lock: a locked card stays when you reroll. Every slot has
+  its own list; a click on its cards shows that list in the grid. Won! and Lost! count for the
+  character, with Lives, Completion Progress and Matchpoint Required as in the other gamemodes.
+  Options: Limited Rerolls (3), the same perk or add-on more than once, No Perk Repetition and No
+  Add-On Repetition (what won is not picked again until Reset), Completion Required. The crossed out R
+  above the heart and the trophy (perks) and the one next to the add-ons switch the repetition. With
+  Matchpoint Required, a second click turns it into two dice, Reroll Allowed: perks or add-ons can come
+  again until the character is completed. A third click switches it off. Settings > Gameplay has a fourth choice, Per
+  Character ("1x"): every perk or add-on can be played once with each character
+  (Losses Use Them Up, on by default; off: a loss does not count). Add-Ons by Character (on by
+  default) switched off: every add-on can be picked for every character, whatever its tag.
+- Resources of a character: a list with add-ons (or perks ...) can be assigned to a character
+  (Settings > Resources > Lists > Assign to Character), or a subfolder in the resource file (Assign
+  Subfolders on a location: "character": "The Trapper"). They get the character as a tag (Character
+  Tags, on by default), and Loadout Randomizer only picks them for that one. Perks of nobody fit everyone, add-ons of
+  nobody are not picked.
+- Choosing characters, in every gamemode but the last (the button in the lower left corner of the portrait, or
   Settings > Gameplay): Rolling (dice); In Order (crossed out dice: the first character of the
   grid begins, in whatever way it is sorted, and the next one is selected when it is completed;
   the Roll button is Next then and skips a character, unless the padlock is on); or Free Picking (arrow: click the one you want). While rolling, only completed cards can be clicked,
@@ -79,13 +115,13 @@ WHAT THE APP DOES
 - Every character and every resource location has a permanent id, so renumbering or
   renaming image files keeps their progress, lists, style and history. The same name in
   two locations is two characters with a small location tag (Settings > Appearance >
-  Location Tags: for same names, on by default, or for all characters); two images with
+  Tags on Cards: for same names, on by default, or for all characters); two images with
   the same name in one location make the app ask once: two characters, or one with an
   alternate. Two characters of one name in one location get the file's number in
   their tag ("Killers #03"; Numbers for Same-Name Characters, on by default).
 - A character whose image is gone keeps its progress and shows a placeholder picture (drawn
   by the app, nothing is written to your folders). One message after start-up says what
-  changed; Settings > Characters can exclude such characters automatically and opens the
+  changed; Settings > Resources can exclude such characters automatically and opens the
   Unmatched Characters window, where a renamed image is linked to its character.
 - The version number is at the bottom right; Settings > About shows it, who made the app and
   the license (EUPL).
@@ -98,9 +134,10 @@ WHAT THE APP DOES
   Appearance > Animations offers more, the confetti of earlier versions, and Off.
 - Numbers: every card shows its place in the grid (lower left), which changes when the grid is
   sorted another way, and if you like the number of its image file (lower right; the three-dots
-  menu above the grid, or Settings > Characters, where Skip Input Zeroes shows 01 as 1).
+  menu above the grid, or Settings > Resources, where Skip Input Zeroes shows 01 as 1).
 - Lists: switch the list above the grid; each list has its own excluded characters, and its own
-  progress and lives in every gamemode.
+  progress and lives in every gamemode. Settings > Resources > Lists sorts them (by name or number
+  of characters), or drag them into an order of your own.
 - Keyboard: Space = Roll / Reroll, Enter = Won! (the gamemode decides), Ctrl+Z = Undo (while the Undo bar is
   shown), Ctrl+F = search, Esc in the search box = clear it.
 
@@ -158,6 +195,9 @@ main window, and a method from one file can call any method from another one.
     game.py       the roll animation and the Undo bar (the same for every gamemode)
     gamemodes.py  what a gamemode is (the base class), how to add one, and the drop-down that
                   switches between them
+    games.py      the drop-down with the games: only the resources and lists of one game
+    resource_window.py  the Create / Edit Resource File window, and the resource types of lists
+    assign.py     perks, add-ons ... that belong to a character: lists, subfolders, the windows for it
     characters.py permanent ids for characters: matching images to them (renumbered files
                   keep their progress), the files in the characters folder, the location
                   tag and the question about two images with the same name
@@ -174,6 +214,7 @@ main window, and a method from one file can call any method from another one.
     roulette.py   Roulette: Won! / Lost!, completing characters, lives, resetting, its buttons
                   and bars, its pop-ups and finished runs
     matchpoint.py Matchpoint Roulette: several wins complete a character (builds on roulette.py)
+    loadout.py    Loadout Randomizer: a character with perks and add-ons (builds on roulette.py)
     checkpoint.py Checkpoint Roulette: a loss goes back to the last checkpoint (builds on roulette.py)
 
   Helpers without a window of their own
@@ -189,6 +230,8 @@ main window, and a method from one file can call any method from another one.
                   prepared in a background thread
     widgets.py    hand-drawn widgets: buttons, drop-down, slider, lives panel, title bar,
                   loading window, the Undo bar
+    resources.py  the resource file (fog_roulette.json): reading, checking, writing; resource types
+    dragging.py   moves the rows of a list with the mouse (the Lists card in Settings)
     portrait.py   the big portrait and the completion bar
     shortcut.py   the desktop shortcut with the icon chosen in Settings (Windows)
     instance.py   lets only one copy of the app run; a second start brings it to the front

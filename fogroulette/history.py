@@ -219,7 +219,7 @@ class HistoryMixin:
         Returns the new entry (or None), so the caller can take exactly this one back."""
         if not self.history_enabled or name is None:
             return None
-        entry = {"mode": self.mode.key, "lid": self.active_list, "list": self.cur_list["name"], "char": name,
+        entry = {"mode": self.mode.key, "lid": self.mode.list_id, "list": self.mode.play_list["name"], "char": name,
                  "name": self.label_name(name), "result": result, "t": time.time()}
         self.games.append(entry)
         if len(self.history_games(entry["lid"])) > GAMES_MAX:
@@ -362,7 +362,7 @@ class HistoryMixin:
             self.history_win.lift()
             self.history_win.focus_force()
             return
-        self.history_filter = self.active_list
+        self.history_filter = self.mode.list_id
         self.history_tile_cache = {}
         win = tk.Toplevel(self)
         self.history_win = win
@@ -465,7 +465,8 @@ class HistoryMixin:
         return f"{self.history_name(lid) or 'List'} (deleted)"
 
     def open_history_filter_menu(self):
-        """The list filter: "All Lists", then every list, then lists that were deleted but
+        """The list filter: "All Lists", then every list this gamemode can use (or
+        has a history of), then lists that were deleted but
         still have history. Pops up below the filter button."""
         def entry(lid, name):
             """The row of one list (lid None: all lists)."""
@@ -475,7 +476,8 @@ class HistoryMixin:
             if e.get("lid") not in self.lists and e.get("lid") not in gone:
                 gone.append(e.get("lid"))
         entries = [entry(None, "All Lists"), None]
-        entries += [entry(lid, self.lists[lid]["name"]) for lid in self.list_order]
+        entries += [entry(lid, self.lists[lid]["name"]) for lid in self.lists_in_order()
+                    if self.list_usable(lid) or any(e.get("lid") == lid for e in self.history_games())]
         if gone:
             entries += [None] + [entry(lid, self.history_list_name(lid)) for lid in gone]
         self.open_dropdown(self.history_filter_button, entries)

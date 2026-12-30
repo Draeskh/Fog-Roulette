@@ -161,7 +161,7 @@ class Roulette(Picking):
     def update_progress(self):
         """Feeds the completion bar (StatsPanel in portrait.py): on/off and "done / total"."""
         self.stats.set_enabled(self.completion_enabled)
-        self.stats.set_progress(len(self.done_set()), len(self.app.characters))
+        self.stats.set_progress(len(self.done_set()), len(self.playing))
 
     # ---------- 2. What the app asks ----------
     def is_done(self, name):
@@ -211,7 +211,7 @@ class Roulette(Picking):
         """Takes back the last win of a character that is not completed yet (card menu)."""
         if self.app.rolling or not self.progress()["wins"].get(name):
             return
-        lid = self.app.active_list
+        lid = self.list_id
         self.undo_win(lid, name, self.newest_game(lid, name, "won"))
 
     def shown_wins(self, name):
@@ -244,7 +244,7 @@ class Roulette(Picking):
             self.complete(prog, name)
         if self.all_done() and prog["run_start"] is not None:
             self.end_run("won")
-            lid = self.app.active_list
+            lid = self.list_id
             self.app.after(900, lambda: self.show_all_done(lid))
         self.app.save_state()
         self.app.refresh_all()
@@ -272,7 +272,7 @@ class Roulette(Picking):
         if (self.app.rolling or not self.tracks or self.current is None
                 or self.current not in self.completed):
             return
-        lid, name = self.app.active_list, self.current
+        lid, name = self.list_id, self.current
         self.undo_win(lid, name, self.newest_game(lid, name, "won"))
 
     def undo_win(self, lid, name, entry):
@@ -282,6 +282,7 @@ class Roulette(Picking):
         self.app.hide_undo()
         self.app.unlog_game(entry)
         self.app.remove_match(self, lid, char=name)
+        self.match_undone("won", name)
         prog = self.progress(lid)
         if prog is not None and self.uncount_win(prog, name):
             self.forget_run(lid, "won")     # a "won" run just recorded is taken back
@@ -345,9 +346,10 @@ class Roulette(Picking):
             return
         if self.tracks and name in self.completed:
             return                           # already won (the button says "Undo Won")
-        lid = self.app.active_list
+        lid = self.list_id
         entry = self.app.log_game("won", name)
         self.app.add_match(self, "won", name)          # into the run's save file (saves.py)
+        self.match_played("won", name)
         won_all = False
         after = self.order_next() if self.picking == "order" else None      # (before the win counts)
         if self.tracks:
@@ -391,7 +393,7 @@ class Roulette(Picking):
 
     def all_done(self):
         """True when every character in play is completed (and there is at least one)."""
-        return bool(self.app.characters) and len(self.done_set()) == len(self.app.characters)
+        return bool(self.playing) and len(self.done_set()) == len(self.playing)
 
     def show_all_done(self, lid):
         """Only if it is still true (it may have been undone in the meantime).
@@ -441,9 +443,10 @@ class Roulette(Picking):
         if self.done_is_final and self.is_done(name):
             return
         self.cancel_go_on()
-        lid = self.app.active_list
+        lid = self.list_id
         entry = self.app.log_game("lost", name)
         match = self.app.add_match(self, "lost", name)  # into the run's save file (saves.py)
+        self.match_played("lost", name)
         took_win = self.loss_takes_win(name)
         if took_win:
             self.uncount_win(self.progress(), name)
@@ -492,7 +495,7 @@ class Roulette(Picking):
         self.app.sound.play("game_lost")                 # the dark sting (sound.py)
         try:
             reset = self.app.ask("Game Lost",
-                             f"You have no lives left on \u201c{self.app.cur_list['name']}\u201d.\n"
+                             f"You have no lives left on \u201c{self.play_list['name']}\u201d.\n"
                              "The run is over. Reset it to start again, or dismiss this message.",
                              ok="Reset", cancel="Dismiss", danger=True)
         finally:
@@ -511,6 +514,7 @@ class Roulette(Picking):
         self.app.unlog_game(entry)
         if match is not None:
             self.app.remove_match(self, lid, match)
+            self.match_undone("lost", None)
         prog = self.progress(lid)
         if took_life and prog is not None and prog["lost"] > 0:
             prog["lost"] -= 1
@@ -539,7 +543,7 @@ class Roulette(Picking):
         lives None when lives were off), start and end (seconds since 1970), and what run_notes
         adds (checkpoint.py: checkpoints, reopened).
         """
-        prog, lid = self.progress(), self.app.active_list
+        prog, lid = self.progress(), self.list_id
         now = time.time()
         # The start must be read before it is cleared, or every run would last 0 minutes.
         start = prog["run_start"] or now
@@ -549,8 +553,8 @@ class Roulette(Picking):
         if not self.app.history_enabled:
             return
         self.app.runs.append({
-            "mode": self.key, "lid": lid, "list": self.app.cur_list["name"], "result": result,
-            "done": len(self.done_set()), "total": len(self.app.characters),
+            "mode": self.key, "lid": lid, "list": self.play_list["name"], "result": result,
+            "done": len(self.done_set()), "total": len(self.playing),
             "lost": prog["lost"], "lives": self.run_lives(),
             "start": start, "end": now, **self.run_notes()})
         if len(self.app.history_runs(lid, self.key)) > HISTORY_MAX:
@@ -584,7 +588,7 @@ class Roulette(Picking):
         """Gives back one life (menu of the lives counter: "Restore a Life")."""
         if self.lost > 0:
             self.progress()["lost"] -= 1
-            self.forget_run(self.app.active_list, "lost")
+            self.forget_run(self.list_id, "lost")
             self.app.save_state()
             self.app.update_buttons()
 
@@ -682,7 +686,7 @@ class Roulette(Picking):
         self.app.hide_undo()
         if self.progress()["run_start"] is not None:
             self.end_run("reset")            # a run given up before it was won or lost
-        self.app.close_run(self, self.app.active_list)     # its save file becomes a past run (saves.py)
+        self.app.close_run(self, self.list_id)     # its save file becomes a past run (saves.py)
         self.progress()["run_start"] = None
         self.progress()["lost"] = 0
         if self.tracks:
@@ -710,8 +714,8 @@ class Roulette(Picking):
             parts.append("restore its lives")
         # danger=True: red OK button, and Enter does not confirm (see ask in dialogs.py).
         if self.app.ask("Reset Progress",
-                    f"Set the progress of \u201c{self.app.cur_list['name']}\u201d back to zero?\n"
-                    "This will " + " and ".join(parts) + ".",
+                    f"Set the progress of \u201c{self.play_list['name']}\u201d back to zero?\n"
+                    "This will " + " and ".join(parts) + "." + self.app.other_games_note(self.progress()),
                     ok="Reset", cancel="Cancel", danger=True):
             self.reset_run()
 
@@ -724,7 +728,7 @@ class Roulette(Picking):
         so both ways behave exactly alike: the history entry, the sound, the animation and the
         Congratulations pop-up after the last character.
         """
-        if self.app.rolling or name not in self.app.characters or not self.can_select(name):
+        if self.app.rolling or name not in self.playing or not self.can_select(name):
             return
         self.app.current = self.app.shown = name
         self.complete_action()

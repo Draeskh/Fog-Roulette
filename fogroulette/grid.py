@@ -58,6 +58,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from PIL import ImageTk
 from .config import DISABLED_TEXT, SORT_MODES
+from .resources import TYPE_ONE
 from .theme import ACCENT, ACCENT2, BORDER, CARD, CARD_DONE, DIM, GOLD, GREEN, GREEN_DARK, GRID_SIZES, GRID_TWO_LINE, MUTED, SURFACE, TEXT, font, mix, px
 from . import theme
 from .animations import lose_ticks
@@ -144,7 +145,7 @@ class GridMixin:
         the dimmed "completed" one. pump_thumbs then collects the results.
         """
         playing = set(self.characters)
-        order = list(self.characters) + [n for n in self.all_files if n not in playing]
+        order = list(self.characters) + [n for ids in self.resources.values() for n in ids if n not in playing]
         self.thumb_total, self.thumb_done = len(order), 0
         self.placeholders = None              # made again with the current sizes when needed
         self.update_loading_hint()
@@ -442,7 +443,7 @@ class GridMixin:
         return self.sort_names(self.characters)
 
     def set_file_numbers(self, on):
-        """Shows the file numbers on the cards, or not (sort menu, Settings > Characters). Saves
+        """Shows the file numbers on the cards, or not (sort menu, Settings > Resources). Saves
         and redraws."""
         self.file_numbers = bool(on)
         self.save_state()
@@ -656,12 +657,13 @@ class GridMixin:
         busy = self.rolling
         self.mode.update_buttons(busy)
         self.update_mode_button()
+        self.update_game_button()
         self.settings_button.set_enabled(not busy)
         self.fit_list_name()
         self.list_button.set_enabled(not busy)
         # Only excluded characters whose image exists right now are counted
         # Excluded by hand on this list, plus those without an image excluded automatically.
-        auto = sum(1 for f in self.list_members()
+        auto = sum(1 for f in self.in_game(self.list_members())
                    if self.is_auto_excluded(f) and f not in self.archived)
         self.archive_button.set_text(f"Excluded ({len(self.archived & set(self.all_files)) + auto})")
         self.archive_button.set_enabled(not busy)
@@ -716,7 +718,8 @@ class GridMixin:
         tags = {n: self.location_tag(n) for n in self.grid_names}
         # Taken from all characters in play, not only the search results, so the cards keep
         # their height while you type.
-        self.grid_tag_row = any(self.location_tag(n) for n in self.characters)
+        self.grid_tag_row = self.resource_tags or any(
+            self.location_tag(n) or self.owner_tag(n) for n in self.characters)
         # winfo_width is 1 before the canvas is shown for the first time, so at least one
         # column's width is used
         width = max(c.winfo_width(), self.cell_size()[0] + px(6))
@@ -728,9 +731,11 @@ class GridMixin:
             if self.characters:                  # only the search hides them
                 text = f"No character matches \u201c{self.search_var.get().strip()}\u201d."
             elif self.all_files:
-                text = "All characters are excluded.\nOpen Excluded to restore them."
+                text = "Everything is excluded.\nOpen Excluded to restore them."
+            elif self.open_game:
+                text = f"{self.game_names[self.open_game]} has nothing for this gamemode."
             else:
-                text = "Your characters will appear here.\nOpen Settings and add a resource location with your images."
+                text = "Your images will appear here.\nOpen Settings and add a resource location with your images."
             c.create_text(width / 2, px(160), fill=MUTED, font=font(13), justify="center",
                           width=width - px(60), text=text)
             c.configure(scrollregion=(0, 0, width, 1))      # nothing to scroll
@@ -796,17 +801,29 @@ class GridMixin:
                 self.grid_refs.append(pill)
                 c.create_image(x0 + px(6), y0 + px(6), image=pill, anchor="nw")
                 c.create_text(x0 + px(6) + nw / 2, y0 + px(16), text=note, fill=TEXT, font=font(9, True))
-            tag = tags[name]
-            if tag:
-                # The location tag (characters.py decides when): a small pill in its own row
-                # under the name plate, at the bottom of the card.
-                text = fit_text(tag, self.f_tag, cardw - px(20))
-                tw = self.f_tag.measure(text) + px(14)
+            # The tags: small pills in their own row under the name plate, at the bottom of the
+            # card. The resource type (Settings) and the location (characters.py decides when).
+            pills, room = [], cardw - px(20)
+            if self.resource_tags:
+                text = fit_text(TYPE_ONE[self.char_type.get(name, "characters")], self.f_tag, room)
+                pills.append((text, ACCENT2, self.f_tag.measure(text) + px(14)))
+                room -= pills[0][2] + px(4)
+            owner = self.owner_tag(name)
+            if owner:                                    # who it belongs to (assign.py)
+                text = fit_text(owner, self.f_tag, room - (px(14) if pills else 0))
+                pills.append((text, GREEN, self.f_tag.measure(text) + px(14)))
+                room -= pills[-1][2] + px(4)
+            if tags[name] and (not owner or room > px(50)):
+                text = fit_text(tags[name], self.f_tag, room - (px(14) if pills else 0))
+                pills.append((text, GOLD, self.f_tag.measure(text) + px(14)))
+            tx = cx - (sum(p[2] for p in pills) + px(4) * (len(pills) - 1)) / 2
+            for text, color, tw in pills:
                 pill = rounded_img(tw, px(18), px(9), mix(CARD, "#000000", .35), BORDER, 1)
                 self.grid_refs.append(pill)
                 ty = y0 + cardh - px(14)                 # centre of the tag row
-                c.create_image(cx, ty, image=pill)
-                c.create_text(cx, ty, text=text, fill=GOLD, font=font(9, True))
+                c.create_image(tx + tw / 2, ty, image=pill)
+                c.create_text(tx + tw / 2, ty, text=text, fill=color, font=font(9, True))
+                tx += tw + px(4)
             if self.alternates.get(name):                 # little styles button, top right
                 # (alt_button_hit uses the same centre to detect clicks on it)
                 c.create_image(x1 - px(16), y0 + px(16),
@@ -1250,7 +1267,7 @@ class GridMixin:
         sub = self.make_menu(menu)                  # tick = the character is on that list
         # Custom lists only: the built-in "all characters" list has files = None (it simply
         # contains everything), so a character cannot be added to or removed from it.
-        customs = [lid for lid in self.list_order if self.lists[lid]["files"] is not None]
+        customs = [lid for lid in self.lists_in_order() if self.lists[lid]["files"] is not None]
         for lid in customs:
             member = name in self.lists[lid]["files"]
             # Spaces instead of a tick keep all list names lined up

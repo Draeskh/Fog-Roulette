@@ -62,12 +62,16 @@ class Animations(unittest.TestCase):
         self.assertFalse(view.player.running, "undone: the green animation stops")
 
     def test_a_roll_and_a_win(self):
-        app, view = self.app, self.view
+        app, view, played = self.app, self.view, []
+        play = view.player.play
+        # What was started counts: on a busy PC one app.update() can last a whole animation,
+        # and then it is over before the test looks.
+        view.player.play = lambda key, *args, **more: played.append(key) or play(key, *args, **more)
         app.start_roll()
-        h.wait_until(app, lambda: not app.rolling, 20)
-        self.assertEqual(view.player.key, "shockwave")
+        self.assertTrue(h.wait_until(app, lambda: not app.rolling, 60), "the roll ends")
+        self.assertEqual(played, ["shockwave"])
         app.mode.mark_completed()
-        self.assertEqual(view.player.key, "embers")
+        self.assertEqual(played, ["shockwave", "embers"])
 
     def test_lost(self):
         app, view = self.app, self.view

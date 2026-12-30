@@ -63,6 +63,10 @@ LICENSE_TEXT = "Copyright Draeskh, 22.12.26, licensed under the EUPL"    # also 
 # three-dots button above the grid (open_sort_menu in grid.py).
 SORT_MODES = [("number", "File Number"), ("name", "Name"), ("location", "Resource Location"),
               ("open", "Not Completed First"), ("newest", "Recently Added")]
+# How the lists can be sorted: (saved value, text). Settings > Resources > Lists; see
+# lists_in_order in lists.py. "own" is the order you made by dragging them.
+LIST_SORTS = [("own", "Own Order"), ("name", "Name (A to Z)"), ("name_down", "Name (Z to A)"),
+              ("most", "Most Characters"), ("fewest", "Fewest Characters")]
 # The tip under the search box of the main window (app.py builds it, grid.py puts it back
 # after "Loading images..."). "\u00b7" is a middle dot.
 HINT_TEXT = "Click: select  \u00b7  Double-click: won  \u00b7  Right-click: more"
@@ -261,7 +265,7 @@ def resources_dir():
     """Your resources folder: %APPDATA%\\FogRoulette\\resources. Every .zip in it becomes a
     resource location by itself (locations.py), next to the built-in zips of the program
     (program_folder). It lives with your other data, so it can always be written to, and
-    build_exe.bat packs its zips into the program it builds. Settings > Characters >
+    build_exe.bat packs its zips into the program it builds. Settings > Resources >
     "Open Resources Folder" opens it."""
     # The tests set CP_RESOURCES_DIR so they can use their own resources folder.
     return os.environ.get("CP_RESOURCES_DIR") or os.path.join(APP_DIR, "resources")
@@ -311,6 +315,16 @@ WINDOW_SIZES = [
 CUSTOM_ICON = os.path.join(APP_DIR, "custom_icon.png")   # the user's own image (256 x 256)
 
 MAIN_LIST = "main"          # id of "All Characters", the list that holds every character
+# The lists that hold everything of one resource type (resources.py): id -> (type, name). They always
+# exist and can't be renamed or removed.
+# set_custom_types (resources.py) adds one for every resource type of your own.
+ALL_LISTS = {MAIN_LIST: ("characters", "All Characters"), "perks": ("perks", "All Perks"),
+             "equipment": ("equipment", "All Equipment"), "addons": ("addons", "All Add-Ons")}
+
+
+def all_lists():
+    """These lists, new and without progress: {id: list data}."""
+    return {lid: new_list_data(name, None) for lid, (_kind, name) in ALL_LISTS.items()}
 
 
 def new_list_data(name, files, folder=None):
@@ -322,12 +336,14 @@ def new_list_data(name, files, folder=None):
     - name: the name shown in the list menu.
     - files: a set of character ids, or None (see above).
     - folder: the id of the resource location this list belongs to, or None.
+    - owner: the id of the character this list is assigned to (assign.py), or None.
     - archived: set of excluded character ids (the code calls them "archived"). The same in
       every gamemode.
     - progress: {gamemode key: progress}, filled by progress_of when a gamemode needs it.
     Called when a list is created (lists.py, locations.py, app.py, state.py).
     """
-    return {"name": name, "files": files, "folder": folder, "archived": set(), "progress": {}}
+    return {"name": name, "files": files, "folder": folder, "owner": None, "archived": set(),
+            "progress": {}}
 
 
 def new_progress():

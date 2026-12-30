@@ -440,7 +440,8 @@ def shortcut_img(kind, size, active, hover=False):
     kind: "lives" for the heart, "required" for the padlock, "cost" for the "-1", "flag",
     "growing" for the steps, "cost_check" for "-C" (Losses Cost Checkpoints), "pick_roll" /
     "pick_order" / "pick_free" for the dice, the crossed out dice and the arrow (picking.py),
-    "match" for a tennis ball (Matchpoint Required, checkpoint.py), anything else for the trophy.
+    "match" for a tennis ball (Matchpoint Required, checkpoint.py), "norepeat" for a crossed out R and
+    "reroll" for two rolling dice, "once" for "1x" (No Repetition, Reroll Allowed, Per Character, loadout.py), anything else for the trophy.
     size: diameter in pixels; active: the feature is switched on (coloured); hover: the mouse is over the button
     (slightly lighter). Returns a PhotoImage. Used by the portrait in portrait.py.
     """
@@ -449,7 +450,8 @@ def shortcut_img(kind, size, active, hover=False):
     d = ImageDraw.Draw(layer)
     accent = {"lives": LIFE_RED, "required": ACCENT2, "cost": COST, "cost_check": COST,
               "pick_roll": ACCENT2, "pick_order": GOLD, "pick_free": GREEN,
-              "flag": GREEN, "growing": ACCENT, "match": BALL}.get(kind, GOLD)
+              "flag": GREEN, "growing": ACCENT, "match": BALL, "norepeat": ACCENT2,
+              "reroll": GREEN, "once": GOLD}.get(kind, GOLD)
     # (hover also makes a switched-on button lighter, so flash_shortcut can be seen on it)
     fill = mix(accent, SURFACE, 0.55 if hover else 0.80) if active else (lighten(CARD, 0.06) if hover else CARD)
     edge = accent if active else (DIM if hover else BORDER)
@@ -505,6 +507,34 @@ def shortcut_img(kind, size, active, hover=False):
         # (arcs in the colour of the button, no longer than the ball)
         for x0, a, b in ((-0.66, -62, 62), (0.72, 118, 242)):
             d.arc([*P(x0, 0.03), *P(x0 + 0.94, 0.97)], a, b, fill=rgb(fill) + (255,), width=int(big * f * 0.09))
+    elif kind == "norepeat":                                 # an R, crossed out like the dice
+        d.rectangle([*P(0.20, 0.06), *P(0.37, 0.94)], fill=col)
+        for ink, edge, right in ((col, 0.0, 0.0), (rgb(fill) + (255,), 0.15, 0.17)):    # its bow, then the hole
+            d.rectangle([*P(0.20 + right, 0.06 + edge), *P(0.55, 0.60 - edge)], fill=ink)
+            d.ellipse([*P(0.28 + edge, 0.06 + edge), *P(0.82 - edge, 0.60 - edge)], fill=ink)
+        d.polygon([P(0.42, 0.56), P(0.61, 0.56), P(0.88, 0.94), P(0.67, 0.94)], fill=col)
+        d.line([P(-0.14, 0.86), P(1.14, 0.14)], fill=rgb(fill) + (255,), width=int(big * f * 0.20))
+        d.line([P(-0.12, 0.85), P(1.12, 0.15)], fill=col, width=int(big * f * 0.10))
+    elif kind == "once":                                     # "1x"
+        d.rounded_rectangle([*P(0.18, 0.08), *P(0.36, 0.92)], radius=big * f * 0.05, fill=col)
+        d.line([P(0.02, 0.32), P(0.28, 0.14)], fill=col, width=int(big * f * 0.16), joint="curve")
+        for ends in ((0.56, 0.46, 0.98, 0.88), (0.98, 0.46, 0.56, 0.88)):
+            d.line([P(*ends[:2]), P(*ends[2:])], fill=col, width=int(big * f * 0.15))
+    elif kind == "reroll":                                   # two tilted dice, with lines of the movement
+        for cx, cy, half, turn, pips in ((0.22, 0.70, 0.25, 18, ((-1, -1), (1, 1))),
+                                         (0.76, 0.36, 0.25, -26, ((0, 0),))):
+            cos, sin = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+
+            def at(x, y):
+                """A point of the die (its centre is 0, 0) on the button."""
+                return P(cx + x * cos - y * sin, cy + x * sin + y * cos)
+            d.polygon([at(-half, -half), at(half, -half), at(half, half), at(-half, half)], fill=col)
+            r = big * f * (0.075 if pips[1:] else 0.10)
+            for ax, ay in pips:
+                x, y = at(ax * half * .5, ay * half * .5)
+                d.ellipse([x - r, y - r, x + r, y + r], fill=rgb(fill) + (255,))
+        for a, b in (((-0.02, 0.26), (0.28, 0.02)), ((0.70, 0.98), (1.02, 0.76))):
+            d.line([P(*a), P(*b)], fill=col, width=int(big * f * 0.08))
     elif kind == "flag":
         _draw_flag(d, P, big * f, col)
     elif kind == "growing":                                  # three steps, each one higher

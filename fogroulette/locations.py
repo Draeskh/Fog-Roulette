@@ -33,7 +33,14 @@ MAIN PARTS (in the order they appear)
    Settings, including a note about characters whose image was not found) and zip_origin
    (its "Built-in" / "Resources Folder" tag).
 
-THE NAMING FORMAT
+THE RESOURCE FILE
+Every location needs a file called fog_roulette.json (resources.py explains it). read_location reads
+it first; without it, or when it says no, nothing else of the location is read (self.locs_unread),
+and its list is not offered. Its characters keep their ids and progress. The file also says what the
+images are - characters, perks, equipment ... - and can give the location a name. The Create / Edit
+Resource File window is in resource_window.py.
+
+THE NAMING FORMAT (the same for perks and equipment)
 A character image must be named like "01 The Trapper.png": a number from 0 to 10000 (any
 number of digits, zeros in front allowed), a space (or . _ -), then the name. The number
 only decides the order, by its value (2 comes before 10); the name shown is "The Trapper".
@@ -64,6 +71,7 @@ app folder (LOCATIONS_DIR in config.py), named "<location name> (<location id>).
     {"version": 1, "id": <location id>, "title": <name>, "key": <its key, see above>,
      "added": True for a folder or zip you added that is in the app now,
      "disabled": True while it is switched off in Settings,
+     "name": <the name from its resource file or "">, "types": [<the types it named>],
      "same_name": {<name in lower case>: "separate" or "alternate"} (see ask_duplicates)}
 state.json only keeps the order of the locations you added ("location_order"). The file of
 a location you remove stays (with "added": False), so its characters still have their ids
@@ -76,6 +84,7 @@ characters is NOT deleted. See the comment in scan_folder for why.
 import json
 import os
 import random
+import re
 import time
 import tkinter as tk
 import zipfile
@@ -87,6 +96,7 @@ from .theme import ACCENT, BORDER, CARD, DIM, GOLD, MUTED, SURFACE, TEXT, font, 
 from .images import (ALT_DIR, MAX_NUMBER, MISSING_SOURCE, ImageStore, Location, display_name,
                      parse_alternates, sort_key, valid_name, zip_entries)
 from .characters import match_characters
+from .resources import TYPE_KEYS, count_text, plain, read_folder, read_zip
 from .widgets import RoundButton, fit_text
 
 
@@ -106,14 +116,14 @@ class LocationsMixin:
           old ImageStore (which closes its open zip files) and starts a fresh one,
         - empties every picture cache (thumbs, tiles, small_tiles), because a file may have
           changed,
-        - reads each location (read_location) and matches its images to the saved characters
-          (match_characters in characters.py): each image gets its character's permanent id,
+        - reads each location (read_location: its resource file first) and matches its images
+          to the saved characters, each type (and character it belongs to) for itself (match_types): each image gets its character's permanent id,
           a new one for a new image. It fills self.sources, self.alternates (both by id),
           self.char_loc, self.folder_files (location id -> ids), self.loc_map,
           self.loc_status and self.loc_skipped, and collects images that wait for the
           same-name question (self.pending_dupes) and saved characters without an image
           (self.missing_chars),
-        - builds self.all_files (every character id, sorted by the number, then the name),
+        - builds self.resources ({type: every id, sorted by the number, then the name}),
         - saves the character files that changed, rebuilds the characters in play and starts
           making the grid pictures again; open same-name questions are asked right after.
         Disabled locations (toggle_location) are not read: their characters keep their ids
@@ -132,6 +142,8 @@ class LocationsMixin:
         self.sources, self.folder_files, self.alternates = {}, {}, {}
         self.loc_map, self.loc_status, self.loc_skipped = {}, {}, {}
         self.char_loc, self.pending_dupes, self.missing_chars = {}, [], {}
+        self.char_type = {}                        # id -> resource type (resources.py)
+        self.loc_info, self.locs_unread = {}, set()    # location id -> its ResourceInfo / not a resource
         self.scan_news = {"new": [], "missing": []}   # for the start-up warning (characters.py)
         self.taken_ids = None                      # the ids in use, made by new_char_id
         order = {}                                 # character id -> (sort_key, location number)
@@ -140,31 +152,45 @@ class LocationsMixin:
             # On the loading window: "Reading locations...  2 / 5 . Killers", the bar from
             # 24 % to 34 %. "\u00b7" is a middle dot.
             self.loading_step(0.24 + 0.10 * n_loc / max(len(locs), 1),
-                              f"Reading locations\u2026  {n_loc + 1} / {len(locs)}  \u00b7  {loc.title}")
+                              f"Reading locations\u2026  {n_loc + 1} / {len(locs)}  \u00b7  {self.loc_title(loc.id) or loc.title}")
             if loc.kind == "zip" and loc.path:
                 # The store must know the zip's path before read_location opens it by key.
                 self.store.paths[loc.key] = loc.path
             if loc.id in self.disabled_locs:       # switched off in Settings: not read at all
-                names, found, alts, skipped, error = [], {}, {}, [], DISABLED_TEXT
+                parts, skipped, error, info = {}, [], DISABLED_TEXT, None
             else:
-                names, found, alts, skipped, error = self.read_location(loc)
+                parts, skipped, error, info = self.read_location(loc)
             self.loc_map[loc.key] = loc
             self.loc_status[loc.key] = error       # "" = read fine, otherwise the problem
             self.loc_skipped[loc.key] = skipped
+            old_name = self.loc_title(loc.id) or loc.title
             reg = self.registry_for(loc)
-            for cid in reg["chars"]:
+            named = bool(reg.get("name"))
+            if info is not None:
+                self.loc_info[loc.id] = info
+                if info.state == "ok":             # what it says now; kept while it can't be read
+                    reg["name"], reg["types"] = info.extras.get("name", ""), info.types
+                else:
+                    self.locs_unread.add(loc.id)
+            self.name_location_list(loc, old_name, named)
+            for cid, entry in reg["chars"].items():
                 self.char_loc[cid] = loc.id        # (also for characters without an image)
+                self.char_type[cid] = entry.get("type", "characters")
             if error:
                 # Unreadable right now (drive not connected...) or disabled: its characters
                 # keep their ids and progress, they are just not in play.
                 self.folder_files[loc.id] = []
                 continue
-            ids = self.match_location(loc, reg, names, found, alts)
+            ids = self.match_types(loc, reg, parts, info)
             self.folder_files[loc.id] = ids
             for cid in ids:
                 order[cid] = (sort_key(self.char_file(cid)), n_loc)
         self.loading_step(0.36, "Matching characters\u2026")
-        self.all_files = sorted(self.sources, key=order.get)      # (every source has an order)
+        self.resources = {kind: [] for kind in TYPE_KEYS}
+        for cid in sorted(self.sources, key=order.get):           # (every source has an order)
+            self.resources[self.char_type[cid]].append(cid)
+        self.read_games()                          # the entries of the games drop-down (games.py)
+        self.rebuild_owners()                      # who the perks, add-ons ... belong to (assign.py)
         self.find_twins()
         self.save_registry()
         # Saved progress of characters whose image is missing right now is kept on purpose: a
@@ -172,13 +198,13 @@ class LocationsMixin:
         # and the progress must still be there when the images are back. Everything that is
         # shown or counted only looks at the images that were actually found.
         # Only the current picks of each list are cleared, because it must be a visible character.
-        # The pick of a list stays while its character's location is only disabled (it comes
-        # back when enabled); rebuild_active clears it for the open list anyway.
-        known = set(self.all_files)
+        # The pick of a list stays while its character's location is only disabled or without a
+        # resource file (it comes back afterwards); rebuild_active clears it for the open list anyway.
+        known = set(self.sources)
         for lst in self.lists.values():
             for prog in lst["progress"].values():
                 if prog["current"] not in known and \
-                        self.char_loc.get(prog["current"]) not in self.disabled_locs:
+                        self.char_loc.get(prog["current"]) not in self.disabled_locs | self.locs_unread:
                     prog["current"] = None
         self.small_tiles = {}
         self.rebuild_active()
@@ -188,26 +214,79 @@ class LocationsMixin:
         if self.pending_dupes and self.revealed:
             self.after(200, self.ask_duplicates)    # (at start-up: after the window appeared)
 
-    def match_location(self, loc, reg, names, found, alts):
-        """Gives every image of one location its character id (rules in characters.py).
+    def match_types(self, loc, reg, parts, info):
+        """Gives every image of one location its id, each resource type for itself.
 
-        loc: the Location; reg: its saved data (registry_for); names/found/alts: what
-        read_location returned. Updates the saved entries (file, name, alternates), creates
+        parts: {(type, character): (names, found, alts)} from read_location (character: the name
+        of the one the part belongs to, or ""); info: its ResourceInfo. When the
+        location has only one type and all its saved entries have another one, they become that
+        type: the resource file was corrected. Returns the ids of the location in file name order.
+        """
+        kinds = {k for k, _owner in parts}
+        kind = next(iter(kinds), None)
+        if len(kinds) == 1 and not info.unknown and not any(
+                e.get("type", "characters") == kind for e in reg["chars"].values()):
+            for cid, entry in reg["chars"].items():
+                if entry.get("type", "characters") != kind:
+                    entry["type"] = kind
+                    if kind == "characters":
+                        del entry["type"]
+                    self.char_type[cid] = kind
+                    self.registry_dirty.add(loc.id)
+        # An image that moved to the folder of a character (or that folder was only now assigned)
+        # keeps its id: first by its file name, then by its name.
+        for (kind, owner), (names, _found, _alts) in parts.items():
+            for same in (str.lower, lambda f: display_name(f).lower()):
+                mine = {same(e["file"]) for e in reg["chars"].values()
+                        if (e.get("type", "characters"), e.get("for", "")) == (kind, owner)}
+                for f in names:
+                    if same(f) in mine:
+                        continue
+                    entry = next((e for e in reg["chars"].values() if e.get("type", "characters") == kind
+                                  and e.get("for", "") != owner and same(e["file"]) == same(f)
+                                  and e["file"] not in parts.get((kind, e.get("for", "")), ([],))[0]), None)
+                    if entry is not None:
+                        entry["for"] = owner
+                        if not owner:
+                            del entry["for"]
+                        mine.add(same(f))
+                        self.registry_dirty.add(loc.id)
+        self.missing_chars[loc.id] = []
+        ids = [cid for key, part in parts.items() for cid in self.match_location(loc, reg, *key, *part)]
+        return sorted(ids, key=lambda c: sort_key(reg["chars"][c]["file"]))
+
+    def match_location(self, loc, reg, kind, owner, names, found, alts):
+        """Gives every image of one type in a location its character id (rules in characters.py).
+
+        loc: the Location; reg: its saved data (registry_for); kind: the type; owner: the
+        name of the character this part belongs to, or ""; names/found/alts:
+        what read_location returned for it. Updates the saved entries (file, name, alternates), creates
         new ones, fills self.sources and self.alternates for the ids, and notes images that
         wait for the same-name question. Saved characters without an image stay in play with
         the placeholder picture (MISSING_SOURCE in images.py), unless "Exclude characters
         without an image" is on (then is_auto_excluded keeps them out). New characters and
         characters that lost their image since the last scan are counted for the start-up
         warning (self.scan_news). Returns the ids of the location's characters (also those
-        without an image) in file name order.
+        without an image).
         """
         alt_names = {f: {a[2].lower() for a in alts.get(f, []) if a[2]} for f in names}
-        had_entries = bool(reg["chars"])          # a brand-new location brings no warning
-        res = match_characters(reg["chars"], names, alt_names, reg["dupes"])
+        mine_now = {c: e for c, e in reg["chars"].items() if (e.get("type", "characters"), e.get("for", "")) == (kind, owner)}
+        had_entries = bool(mine_now)              # a brand-new location brings no warning
+        # The saved same-name answers of this type: "sprint", for the other types "perks:sprint"
+        # (a file name cannot have a colon).
+        front = "" if kind == "characters" else kind + (f"@{plain(owner)}" if owner else "") + ":"
+        dupes = {n[len(front):]: a for n, a in reg["dupes"].items()
+                 if n.startswith(front) and (front or ":" not in n)}
+        res = match_characters(mine_now, names, alt_names, dupes)
         file_of = dict(res["assigned"])               # file -> id
         for f in res["new"]:
             cid = self.new_char_id()
             reg["chars"][cid] = {"file": f, "created": int(time.time())}
+            if kind != "characters":
+                reg["chars"][cid]["type"] = kind
+            if owner:
+                reg["chars"][cid]["for"] = owner
+            self.char_type[cid] = kind
             file_of[f] = cid
             if had_entries:
                 self.scan_news["new"].append(cid)
@@ -235,8 +314,8 @@ class LocationsMixin:
                 mine.sort(key=lambda t: (t[3], t[0].lower()))   # by level, then by label
                 self.alternates[cid] = mine
         for name, files in res["pending"].items():
-            self.pending_dupes.append((loc.id, name, files))
-        self.missing_chars[loc.id] = res["missing"]
+            self.pending_dupes.append((loc.id, front + name, files))
+        self.missing_chars[loc.id] += res["missing"]
         for cid in res["missing"]:
             # No image: the character stays, shown with the placeholder picture.
             self.sources[cid] = MISSING_SOURCE
@@ -246,27 +325,30 @@ class LocationsMixin:
                 entry["missing"] = int(time.time())
                 self.registry_dirty.add(loc.id)
                 self.scan_news["missing"].append(cid)
-        ids = list(file_of.values()) + list(res["missing"])
-        return sorted(ids, key=lambda c: sort_key(reg["chars"][c]["file"]))
+        return list(file_of.values()) + list(res["missing"])
 
     def rescan_locations(self):
         """Reads every resource location again, so images you added or deleted show up without
         restarting the app.
 
         Called by the "Rescan" button in Settings. Ignored while rolling. Shows a short note
-        under the button with the new number of characters and the change.
+        under the button with what is there now and the change.
         """
         if self.rolling:
             return
-        before = len(self.all_files)
+        before = len(self.sources)
         self.scan_folder()
         self.refresh_all()
         self.update_settings_info()
         self.refresh_lists_card()
-        diff = len(self.all_files) - before
+        diff = len(self.sources) - before
         # {diff:+d} always writes the sign, e.g. "(+3)" or "(-1)".
-        self.show_rescan_note(f"Rescanned: {len(self.all_files)} characters"
+        self.show_rescan_note("Rescanned: " + self.loaded_text()
                               + (f"  ({diff:+d})" if diff else "  (no change)"))
+
+    def loaded_text(self):
+        """How much is loaded: "12 characters", with perks and equipment when there are any."""
+        return count_text({k: len(ids) for k, ids in self.resources.items() if ids or k == "characters"})
 
     def show_rescan_note(self, text):
         """Shows text under the Rescan button and clears it again after 6 seconds.
@@ -306,6 +388,27 @@ class LocationsMixin:
         ".zip" (the length check keeps a file called just ".zip" from becoming empty)."""
         title = folder_title(path)
         return title[:-4] if title.lower().endswith(".zip") and len(title) > 4 else title
+
+    def loc_title(self, loc_id):
+        """The name shown for the location with this id: the one from its resource file, else that
+        of its folder or zip ("" when nothing is known)."""
+        reg = self.registry.get(loc_id) or {}
+        return reg.get("name") or reg.get("title") or ""
+
+    def name_location_list(self, loc, old, named):
+        """Gives the list of a location its new name when the location got another one (old: the
+        name before, named: it came from the resource file) - unless you renamed the list yourself. Called for every location in a scan."""
+        new, lid = self.loc_title(loc.id), self.folder_list_id(loc.key)
+        # Without a name in the resource file, now and before, nothing changes: the list of a folder
+        # that was only moved or renamed keeps its name.
+        if lid is None or new == old or not (named or self.registry[loc.id].get("name")):
+            return
+        lst, old = self.lists[lid], old.strip()[:40]
+        # The name it got by itself: that of the location, perhaps with a number (unique_list_name).
+        if lst["name"] == old or re.fullmatch(re.escape(old[:34]) + r" \([0-9]+\)", lst["name"]):
+            lst["name"] = ""                       # so its own old name does not count as taken
+            lst["name"] = self.unique_list_name(new)
+            self.save_history(lid)                 # its Statistics file has the name as well
 
     def zip_origin(self, loc):
         """The tag of a zip location in Settings: "Built-in" when it is part of the program
@@ -395,53 +498,98 @@ class LocationsMixin:
         return next((l for l in self.all_locations() if self.canon(l.key) == self.canon(key)), None)
 
     def read_location(self, loc):
-        """-> (image names, {name: source}, alternates, skipped names, error text). A source is
-        ("file", path) or ("zip", location key, member).
+        """-> ({(type, character): (image names, {name: source}, alternates)}, skipped names, error
+        text, ResourceInfo or None). character: who the part belongs to (assign.py), or "". A source is ("file", path) or ("zip", location key, member).
 
-        Reads one location; called by scan_folder for each one. On a problem it returns empty
-        results and a short error text for the location's card (an empty text means "fine").
-        In a folder, only the files directly inside it count (sub-folders are not searched),
-        plus the images in its "alternates" sub-folder. A zip is read by zip_entries
+        Reads one location; called by scan_folder for each one. The resource file comes first
+        (resources.py); only when it says yes the images are looked for. On a problem it returns
+        empty results and a short error text for the location's card (an empty text means "fine").
+        The ResourceInfo is None when the location itself could not be read.
+        In a folder, only the files directly inside it count (sub-folders are not searched, except
+        the ones the resource file names), plus the images in its "alternates" sub-folder. A zip is read by zip_entries
         (images.py), which also looks inside the zip's folders.
         """
         if loc.missing:
             where = ("built into the program" if loc.key.startswith(PROGRAM_PREFIX)
                      else "in your resources folder")
-            return [], {}, {}, [], f"Not {where} any more (progress is kept)"
-        found, entries, skipped = {}, [], []
+            return {}, [], f"Not {where} any more (progress is kept)", None
+        by_folder, skipped = {}, []                # folder of the resource file -> (found, alternates)
         try:
             if loc.kind == "folder":
                 if not os.path.isdir(loc.path):
-                    return [], {}, {}, [], "Folder not found (is the drive connected?)"
-                listing = os.listdir(loc.path)
-                for f in listing:
-                    if os.path.splitext(f)[1].lower() in IMAGE_EXTS \
-                            and os.path.isfile(os.path.join(loc.path, f)):
-                        if valid_name(f):
-                            found[f] = ("file", os.path.join(loc.path, f))
-                        else:
-                            skipped.append(f)      # an image, but not named "01 Name.png"
-                # Find the "alternates" sub-folder whatever its upper/lower case.
-                adir = next((d for d in listing if d.lower() == ALT_DIR
-                             and os.path.isdir(os.path.join(loc.path, d))), None)
-                if adir:
-                    for f in os.listdir(os.path.join(loc.path, adir)):
-                        p = os.path.join(loc.path, adir, f)
-                        if os.path.splitext(f)[1].lower() in IMAGE_EXTS and os.path.isfile(p):
-                            entries.append((f, ("file", p)))
+                    return {}, [], "Folder not found (is the drive connected?)", None
+                info = read_folder(loc.path)
+                if info.state != "ok":
+                    return {}, [], info.error, info
+                for folder in {f for _kind, f in info.contents}:
+                    path = self.find_folder(loc.path, folder)
+                    if path is None:
+                        info.notes.append(f"Folder \u201c{folder}\u201d not found")
+                    else:
+                        *by_folder[folder], more = self.read_images(path)
+                        skipped += more
             else:
                 if not os.path.isfile(loc.path):
-                    return [], {}, {}, [], "Zip file not found (is the drive connected?)"
-                originals, alt_members, skipped = zip_entries(self.store.zip_for(loc.key))
-                found = {b: ("zip", loc.key, m) for b, m in originals.items()}
-                entries = [(b, ("zip", loc.key, m)) for b, m in alt_members]
-        except (OSError, ValueError, KeyError, zipfile.BadZipFile, zipfile.LargeZipFile):
+                    return {}, [], "Zip file not found (is the drive connected?)", None
+                zf = self.store.zip_for(loc.key)
+                info = read_zip(zf)
+                if info.state != "ok":
+                    return {}, [], info.error, info
+                # The folders are meant from the place of the resource file (info.base).
+                inside = {f: "/".join(p for p in (info.base, f) if p) for _kind, f in info.contents}
+                got, skipped = zip_entries(zf, sorted(set(inside.values())))
+                for folder, full in inside.items():
+                    by_folder[folder] = ({b: ("zip", loc.key, m) for b, m in got[full][0].items()},
+                                         [(b, ("zip", loc.key, m)) for b, m in got[full][1]])
+        except (OSError, ValueError, KeyError, RuntimeError, zipfile.BadZipFile, zipfile.LargeZipFile):
             # A broken or unreadable zip/folder must not stop the other locations from loading.
-            return [], {}, {}, [], ("Could not read this zip file" if loc.kind == "zip"
-                                    else "Could not read this folder")
-        names = sorted(found, key=sort_key)
-        # parse_alternates matches each alternate to its original by name (images.py).
-        return names, found, parse_alternates(names, entries), sorted(skipped, key=str.lower), ""
+            # (RuntimeError: a zip with a password)
+            return {}, [], ("Could not read this zip file" if loc.kind == "zip"
+                            else "Could not read this folder"), None
+        parts = {}
+        groups = {(kind, info.owners.get((kind, folder), "")): None for kind, folder in info.contents}
+        for kind, owner in sorted(groups, key=lambda g: TYPE_KEYS.index(g[0])):
+            found, entries = {}, []
+            for part, folder in info.contents:     # one type can have several folders
+                if part == kind and info.owners.get((part, folder), "") == owner and folder in by_folder:
+                    found = {**by_folder[folder][0], **found}
+                    entries += by_folder[folder][1]
+            names = sorted(found, key=sort_key)
+            # parse_alternates matches each alternate to its original by name (images.py).
+            parts[kind, owner] = names, found, parse_alternates(names, entries)
+        return parts, sorted(skipped, key=str.lower), "", info
+
+    @staticmethod
+    def find_folder(path, folder):
+        """The subfolder ("perks/survivor", any upper and lower case) of path, or None."""
+        for part in [p for p in folder.split("/") if p]:
+            name = next((d for d in os.listdir(path) if d.lower() == part.lower()
+                         and os.path.isdir(os.path.join(path, d))), None)
+            if name is None:
+                return None
+            path = os.path.join(path, name)
+        return path
+
+    @staticmethod
+    def read_images(path):
+        """The images directly in a folder: ({name: source}, [(name, source)] of its "alternates"
+        sub-folder, names that are skipped because they are not like "01 Name.png")."""
+        found, entries, skipped = {}, [], []
+        listing = os.listdir(path)
+        for f in listing:
+            if os.path.splitext(f)[1].lower() in IMAGE_EXTS and os.path.isfile(os.path.join(path, f)):
+                if valid_name(f):
+                    found[f] = ("file", os.path.join(path, f))
+                else:
+                    skipped.append(f)
+        # Find the "alternates" sub-folder whatever its upper/lower case.
+        adir = next((d for d in listing if d.lower() == ALT_DIR
+                     and os.path.isdir(os.path.join(path, d))), None)
+        for f in os.listdir(os.path.join(path, adir)) if adir else ():
+            p = os.path.join(path, adir, f)
+            if os.path.splitext(f)[1].lower() in IMAGE_EXTS and os.path.isfile(p):
+                entries.append((f, ("file", p)))
+        return found, entries, skipped
 
     # ---------- Alternate styles ----------
     # self.styles maps a character's id to the label of the chosen alternate. No entry
@@ -525,6 +673,7 @@ class LocationsMixin:
         added = bool(key) and any(self.norm_path(p) == self.canon(key) for p in self.folders)
         return {"version": 1, "id": lid, "title": reg.get("title") or self.location_title(key),
                 "key": key, "added": added, "disabled": lid in self.disabled_locs,
+                "name": reg.get("name") or "", "types": list(reg.get("types") or []),
                 "same_name": dict(reg.get("dupes") or {})}
 
     def save_locations(self):
@@ -579,6 +728,9 @@ class LocationsMixin:
                     continue
             reg = self.registry.setdefault(lid, {"title": "", "chars": {}, "dupes": {}, "key": ""})
             reg["title"], reg["key"] = str(data.get("title") or reg["title"]), data["key"]
+            reg["name"] = str(data.get("name") or "")[:40]
+            types = data.get("types") if isinstance(data.get("types"), list) else ()
+            reg["types"] = [t for t in types if isinstance(t, str)]
             same = data.get("same_name")
             reg["dupes"] = {str(k): v for k, v in (same.items() if isinstance(same, dict) else ())
                             if v in ("separate", "alternate")}
@@ -616,7 +768,8 @@ class LocationsMixin:
                 lid = self.new_list_id()
                 # files=None: the list's members are simply the location's images. The list
                 # refers to its location by the location's id ("folder").
-                self.lists[lid] = new_list_data(self.unique_list_name(loc.title), None, loc.id)
+                self.lists[lid] = new_list_data(
+                    self.unique_list_name(self.loc_title(loc.id) or loc.title), None, loc.id)
                 self.list_order.append(lid)
 
     def add_location(self, path):
@@ -658,11 +811,11 @@ class LocationsMixin:
         try:
             if zip_file:
                 path = filedialog.askopenfilename(
-                    parent=parent, title="Add a Zip File with Character Images",
+                    parent=parent, title="Add a Zip File with Images",
                     filetypes=[("Zip Files", "*.zip"), ("All Files", "*.*")], initialdir=last)
             else:
                 path = filedialog.askdirectory(
-                    parent=parent, title="Add a Resource Location with Character Images",
+                    parent=parent, title="Add a Resource Location with Images",
                     initialdir=last)
         finally:
             self.native_dialog_open = False
@@ -681,6 +834,15 @@ class LocationsMixin:
         # folder_files is kept by location id; loc_status by the location's key (its
         # normpath'ed path, as stored by add_location).
         loc_id = self.loc_ids.get(self.canon(os.path.normpath(path)))
+        info = self.loc_info.get(loc_id)
+        if info is not None and info.state == "none":
+            self.unread_told.add(loc_id)           # no second message at the next start
+            if self.ask("No Resource File",
+                        f"This {'zip file' if zip_file else 'folder'} has no fog_roulette.json yet, so its "
+                        "images were not read. The file says what is in it. Create it now?",
+                        ok="Create\u2026", cancel="Later"):
+                self.open_resource_window(os.path.normpath(path))
+            return
         if not self.folder_files.get(loc_id):
             if self.loc_status.get(os.path.normpath(path)):
                 self.ask("Could Not Read It", self.loc_status[os.path.normpath(path)] + ".")
@@ -718,9 +880,10 @@ class LocationsMixin:
         if self.rolling:
             return
         lid = self.folder_list_id(path)
-        list_name = self.lists[lid]["name"] if lid else self.location_title(path)
+        title = self.loc_title(self.loc_ids.get(self.canon(path))) or self.location_title(path)
+        list_name = self.lists[lid]["name"] if lid else title
         if not self.ask("Remove Resource Location",
-                        f"Remove \u201c{self.location_title(path)}\u201d?\nIts characters disappear from All "
+                        f"Remove \u201c{title}\u201d?\nIts characters disappear from All "
                         f"Characters (unless they are also in another location) and the list "
                         f"\u201c{list_name}\u201d is deleted with its progress. Your files are "
                         "not touched.", ok="Remove", cancel="Cancel", danger=True):
@@ -812,11 +975,12 @@ class LocationsMixin:
     def refresh_locations_card(self):
         """Redraws the "Resource Locations" card in Settings from scratch.
 
-        One row per location: its name, path, number of characters or its problem (or
+        One row per location: its name, path, what its resource file says about it, what is in it
+        or its problem (or
         "Disabled"), the skipped files (wrong name format), a Disable / Enable button
         (toggle_location), and a Remove button (with Relocate... when the location was not
         found) - or, for a zip of a resources folder, a "Built-in" or "Resources Folder" tag
-        (zip_origin).
+        (zip_origin) - and Create / Edit Resource File (resource_window.py).
         Does nothing while the Settings window is closed (self.locations_box is None then).
         """
         box = self.locations_box
@@ -830,7 +994,7 @@ class LocationsMixin:
         locs = self.all_locations()
         if not locs:
             tk.Label(box, text="No resource location yet. Add a folder or a zip file with your "
-                               "character images.", bg=SURFACE, fg=GOLD, font=font(11),
+                               "images.", bg=SURFACE, fg=GOLD, font=font(11),
                      justify="left", wraplength=px(440)).pack(anchor="w", pady=(0, px(4)))
         for loc in locs:
             row = tk.Frame(box, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
@@ -859,21 +1023,33 @@ class LocationsMixin:
             text = tk.Frame(row, bg=CARD)
             text.pack(side="left", fill="x", expand=True, padx=(px(12), 0), pady=px(8))
             # Characters with an image (those without one get their own line below).
-            n = sum(1 for c in self.folder_files.get(loc.id, []) if not self.is_missing(c))
+            have = [self.char_type[c] for c in self.folder_files.get(loc.id, []) if not self.is_missing(c)]
+            info = self.loc_info.get(loc.id)
+            counts = {k: have.count(k) for k in (info.types if info else [])}
             error = self.loc_status.get(loc.key)
             if error is None:                      # not scanned yet
                 error = ""
             # fit_text shortens the title with "..." so it fits in 250 pixels.
-            tk.Label(text, text=fit_text(loc.title + (" (zip)" if loc.kind == "zip" else ""),
+            tk.Label(text, text=fit_text((self.loc_title(loc.id) or loc.title) + (" (zip)" if loc.kind == "zip" else ""),
                                          self.f_card, px(250)), bg=CARD,
                      fg=TEXT, font=font(12, True), anchor="w").pack(fill="x")
             where = loc.path
             if where:                              # a missing built-in zip has no path
                 tk.Label(text, text=where, bg=CARD, fg=DIM, font=font(10), anchor="w", justify="left",
                          wraplength=px(270)).pack(fill="x")
-            tk.Label(text, text=(error if error else f"{n} character{'s' if n != 1 else ''}"),
+            extras = info.extras if info else {}
+            about = [extras.get("game"), f"Version {extras['version']}" if "version" in extras else "",
+                     f"by {extras['author']}" if "author" in extras else ""]
+            for line in ("  \u00b7  ".join(a for a in about if a), extras.get("description")):
+                if line:                           # what else its resource file says
+                    tk.Label(text, text=line, bg=CARD, fg=MUTED, font=font(10), anchor="w", justify="left",
+                             wraplength=px(270)).pack(fill="x")
+            tk.Label(text, text=error or count_text(counts),
                      bg=CARD, fg=GOLD if error else MUTED, font=font(10), anchor="w",
                      justify="left", wraplength=px(270)).pack(fill="x")
+            for line in info.notes if info else ():
+                tk.Label(text, text=line, bg=CARD, fg=GOLD, font=font(10), anchor="w", justify="left",
+                         wraplength=px(270)).pack(fill="x")
             skipped = self.loc_skipped.get(loc.key) or []
             if skipped and not error:
                 # Name at most 3 skipped files, then "..." for the rest.
@@ -887,7 +1063,16 @@ class LocationsMixin:
             if lost and not error:
                 # Saved characters of this location whose image was not found this time.
                 names = ", ".join(self.base_name(c) for c in lost[:3]) + ("\u2026" if len(lost) > 3 else "")
-                tk.Label(text, text=f"{len(lost)} character{'s' if len(lost) != 1 else ''} without "
+                kinds = [self.char_type[c] for c in lost]
+                tk.Label(text, text=f"{count_text({k: kinds.count(k) for k in kinds})} without "
                                     f"an image (progress is kept): {names}",
                          bg=CARD, fg=GOLD, font=font(10), anchor="w", justify="left",
                          wraplength=px(270)).pack(fill="x")
+            if self.can_edit_resource(loc):
+                create = info.state == "none"
+                RoundButton(text, "Create Resource File" if create else "Edit Resource File",
+                            lambda k=loc.key: self.open_resource_window(k), "primary" if create else "neutral",
+                            width=px(170), height=px(30), size=10, canvas_bg=CARD).pack(anchor="w", pady=(px(6), 0))
+            if self.can_assign_folders(loc):       # assign.py
+                RoundButton(text, "Assign Subfolders", lambda k=loc.key: self.assign_folders(k), "neutral",
+                            width=px(170), height=px(30), size=10, canvas_bg=CARD).pack(anchor="w", pady=(px(4), 0))

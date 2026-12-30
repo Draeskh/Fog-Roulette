@@ -24,7 +24,7 @@ class Locations(unittest.TestCase):
         self.assertEqual(self.app.all_files, [h.cid("01 Alpha.png"), h.cid("02 Bravo.png"), h.cid("03 Charlie.png")])
         self.assertEqual(sorted(self.app.loc_skipped[self.app.folders[0]]), ["10001 Bad.png", "Plain.png"])
         names = [self.app.lists[l]["name"] for l in self.app.list_order]
-        self.assertEqual(names, ["All Characters", "Killers"])
+        self.assertEqual(names, ["All Characters", "All Perks", "All Equipment", "All Add-Ons", "Killers"])
         self.assertIsNone(self.app.add_location(pics), "the same folder twice")
 
     def test_zip_in_the_resources_folder_is_built_in(self):

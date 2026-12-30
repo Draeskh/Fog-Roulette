@@ -12,12 +12,14 @@ The class SettingsCardsMixin is a part of SettingsMixin (settings.py), so `self`
 import tkinter as tk
 from .animations import Player
 from .config import CREDITS, LICENSE_TEXT, WINDOW_SIZES
+from .dragging import RowDrag
 from .graphics import DEFAULT_ICON
 from .images import MAX_NUMBER
 from .sound import SOUND_EVENTS
+from .resources import TYPE_KEYS, TYPE_NAMES
 from .theme import ACCENT, BORDER, CARD, DIM, GOLD, GREEN, HEAD_COLOR, MUTED, SURFACE, TEXT, font, px
 from .version import VERSION
-from .widgets import RoundButton, Slider
+from .widgets import RoundButton, Slider, fit_text
 
 
 class SettingsCardsMixin:
@@ -32,7 +34,7 @@ class SettingsCardsMixin:
         return card, inner
 
     def locations_card(self, page):
-        """Characters tab: the Resource Locations card. Returns the card."""
+        """Resources tab: the Resource Locations card. Returns the card."""
         # Every card is built the same way: an outer frame with a 1 px border, an inner frame
         # for the padding, then labels and buttons. The cards are packed into their page
         # further down (see `layout`), which also sets their order on the page.
@@ -40,19 +42,29 @@ class SettingsCardsMixin:
         card, inner = self.new_card(page)
         tk.Label(inner, text="Resource Locations", bg=SURFACE, fg=TEXT,
                  font=font(13, True)).pack(anchor="w")
-        tk.Label(inner, text="Folders or zip files with your character images (named like "
-                             "01 The Trapper.png). Every .zip in the app's resources folder is "
-                             "loaded automatically as a location by itself. Every character of every "
-                             "location appears in All Characters, and each location also gets its own "
-                             "list named after its folder or zip. The same name in two locations "
+        tk.Label(inner, text="Folders or zip files with images of characters, perks, equipment and so on "
+                             "(named like 01 The Trapper.png). Every .zip in the app's resources folder is "
+                             "loaded automatically as a location by itself. Everything appears in the All "
+                             "list of its type (All Characters, All Perks ...), and each location also "
+                             "gets its own list. The same name in two locations "
                              "counts as two characters (each with a small location tag). Disable takes a "
                              "location out of play without losing its progress.",
                  bg=SURFACE, fg=MUTED, font=font(11), justify="left",
                  wraplength=px(440)).pack(anchor="w", pady=(px(2), px(10)))
         info = tk.Frame(inner, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
         info.pack(fill="x", pady=(0, px(10)))
-        tk.Label(info, text="Naming Format", bg=CARD, fg=TEXT, font=font(12, True),
+        tk.Label(info, text="Resource File", bg=CARD, fg=TEXT, font=font(12, True),
                  anchor="w").pack(fill="x", padx=px(12), pady=(px(8), 0))
+        tk.Label(info, text="Every location needs a small file called fog_roulette.json. It is read first "
+                            "and says what is in the location; without it nothing else is read. Create "
+                            "Resource File on a location makes one for you. At least it says:\n"
+                            "{ \"fog_roulette_resource\": true, \"type\": \"characters\" }\n"
+                            "The type is characters, perks, equipment, addons or one of your own "
+                            "(Custom Resource Types). With false the location is left alone.",
+                 bg=CARD, fg=MUTED, font=font(11), justify="left", anchor="w",
+                 wraplength=px(420)).pack(fill="x", padx=px(12), pady=(px(2), px(6)))
+        tk.Label(info, text="Naming Format", bg=CARD, fg=TEXT, font=font(12, True),
+                 anchor="w").pack(fill="x", padx=px(12))
         tk.Label(info, text="Name every image like this:   01 The Trapper.png\n"
                             f"A number from 0 to {MAX_NUMBER}, then a space, underscore, dash or dot, then "
                             "the name. The number only sets the order (2 comes before 10, zeros in front "
@@ -103,19 +115,30 @@ class SettingsCardsMixin:
         return card
 
     def lists_overview_card(self, page):
-        """Characters tab: the Lists card. Returns the card."""
+        """Resources tab: the Lists card. Returns the card."""
         card_l, inner_l = self.new_card(page)
         self.lists_card = card_l          # remembered for scroll_settings_to_lists (lists.py)
         tk.Label(inner_l, text="Lists", bg=SURFACE, fg=TEXT, font=font(13, True)).pack(anchor="w")
-        tk.Label(inner_l, text="All Characters always holds every character. Each resource location "
-                               "has its own list, and you can make your own lists with a selection "
-                               "of characters. Switch between lists above the grid. Every list keeps "
-                               "its own progress and its own excluded characters.",
+        tk.Label(inner_l, text="All Characters, All Perks and the other All lists hold everything of their type. "
+                               "Each resource location has its own list, and you can make your own lists. "
+                               "The tags show what is in a list; the menu above the grid only offers "
+                               "lists the open gamemode can use. Every list keeps "
+                               "its own progress and its own excluded characters. Drag a list to move it; "
+                               "sorted in another way, the All lists stay on top. Assign a list of "
+                               "perks or add-ons to a character, and they belong to that one.",
                  bg=SURFACE, fg=MUTED, font=font(11), justify="left",
                  wraplength=px(440)).pack(anchor="w", pady=(px(2), px(10)))
+        sort_row = tk.Frame(inner_l, bg=SURFACE)
+        sort_row.pack(fill="x", pady=(0, px(6)))
+        tk.Label(sort_row, text="Sort Lists", bg=SURFACE, fg=TEXT, font=font(12, True)).pack(side="left")
+        self.list_sort_button = RoundButton(sort_row, "", self.open_list_sort_menu, "neutral",
+                                            width=px(210), height=px(34), size=11, canvas_bg=SURFACE)
+        self.list_sort_button.pack(side="right")
         # Filled with one row per list by refresh_lists_card (lists.py).
         self.lists_box = tk.Frame(inner_l, bg=SURFACE)
         self.lists_box.pack(fill="x", pady=(0, px(8)))
+        self.list_rows = RowDrag(self.lists_box, self.settings_canvas, self.select_settings_list,
+                                 self.lists_moved)
         grid_l = tk.Frame(inner_l, bg=SURFACE)
         grid_l.pack(fill="x")
         # Two columns of equal width (same "uniform" group) for the four list buttons.
@@ -128,10 +151,12 @@ class SettingsCardsMixin:
                 ("add", "Add List", self.add_list_dialog, "primary"),
                 ("rename", "Rename", lambda: self.rename_list_dialog(self.settings_list_sel),
                  "neutral"),
-                ("edit", "Edit Characters", lambda: self.edit_list_dialog(self.settings_list_sel),
+                ("edit", "Edit List", lambda: self.edit_list_dialog(self.settings_list_sel),
                  "neutral"),
                 ("delete", "Remove List", lambda: self.delete_list(self.settings_list_sel),
-                 "danger"))):
+                 "danger"),
+                ("assign", "Assign to Character\u2026", lambda: self.assign_list(self.settings_list_sel),
+                 "neutral"))):
             btn = RoundButton(grid_l, label, cmd, kind, height=px(38), size=11, canvas_bg=SURFACE)
             # i // 2 and i % 2: two buttons per row. The 4 px padding only goes between the
             # columns, so the outer edges line up with the rest of the card.
@@ -218,7 +243,7 @@ class SettingsCardsMixin:
         """Appearance tab: the Headline card. Returns the card."""
         card_h, inner_h = self.new_card(page)
         tk.Label(inner_h, text="Headline", bg=SURFACE, fg=TEXT, font=font(13, True)).pack(anchor="w")
-        tk.Label(inner_h, text="The title above the main portrait. It only changes this text, "
+        tk.Label(inner_h, text="The title at the top of the window. It only changes this text, "
                                "not the name of the app.", bg=SURFACE, fg=MUTED, font=font(11),
                  justify="left", wraplength=px(440)).pack(anchor="w", pady=(px(2), px(8)))
         head_row = tk.Frame(inner_h, bg=SURFACE)
@@ -488,7 +513,7 @@ class SettingsCardsMixin:
         return card_hist
 
     def missing_card(self, page):
-        """Characters tab: the Characters without an Image card. Returns the card."""
+        """Resources tab: the Characters without an Image card. Returns the card."""
         card_m, inner_m = self.new_card(page)
         top_m = tk.Frame(inner_m, bg=SURFACE)
         top_m.pack(fill="x")
@@ -518,7 +543,7 @@ class SettingsCardsMixin:
         return card_m
 
     def numbers_card(self, page):
-        """Characters tab: the File Numbers on Cards card. Returns the card."""
+        """Resources tab: the File Numbers on Cards card. Returns the card."""
         card_n, inner_n = self.new_card(page)
         top_n = tk.Frame(inner_n, bg=SURFACE)
         top_n.pack(fill="x")
@@ -547,12 +572,14 @@ class SettingsCardsMixin:
         return card_n
 
     def tags_card(self, page):
-        """Appearance tab: the Location Tags card. Returns the card."""
+        """Appearance tab: the Tags on Cards card. Returns the card."""
         card_t, inner_t = self.new_card(page)
-        tk.Label(inner_t, text="Location Tags", bg=SURFACE, fg=TEXT,
+        tk.Label(inner_t, text="Tags on Cards", bg=SURFACE, fg=TEXT,
                  font=font(13, True)).pack(anchor="w")
         tk.Label(inner_t, text="A small tag with the resource location's name under the name of a "
-                               "character card, also added to the name in lists and the Statistics.",
+                               "character card, also added to the name in lists and the Statistics. Resource "
+                               "Tags show the type of a card, for example Character or Perk. Character "
+                               "Tags show who a perk or add-on belongs to.",
                  bg=SURFACE, fg=MUTED, font=font(11), justify="left",
                  wraplength=px(440)).pack(anchor="w", pady=(px(2), px(10)))
         # "Numbers for Same-Name Characters": the file's number ("Killers #03") when two
@@ -561,7 +588,9 @@ class SettingsCardsMixin:
                                      self.set_tags_doublets),
                                     ("Numbers for Same-Name Characters", "tags_numbers",
                                      self.set_tags_numbers),
-                                    ("Tags for All Characters", "tags_always", self.set_tags_always)):
+                                    ("Tags for All Characters", "tags_always", self.set_tags_always),
+                                    ("Resource Tags", "resource_tags", self.set_resource_tags),
+                                    ("Character Tags", "owner_tags", self.set_owner_tags)):
             row = tk.Frame(inner_t, bg=SURFACE)
             row.pack(fill="x", pady=(0, px(6)))
             tk.Label(row, text=label, bg=SURFACE, fg=TEXT, font=font(12)).pack(side="left")
@@ -690,6 +719,58 @@ class SettingsCardsMixin:
         RoundButton(inner, "Open Sounds Folder", self.open_sound_folder, "neutral",
                     width=px(230), height=px(34), size=11,
                     canvas_bg=SURFACE).pack(anchor="w", pady=(px(12), 0))
+        return card
+
+    def slots_card(self, page, mode):
+        """The Resource Types card of a gamemode for the Gameplay tab: a row of buttons for each of
+        its slots, one button per type; several can be on (toggle_slot_type in gamemodes.py)."""
+        several = len(mode.SLOTS) > 1
+        card, inner = self.new_card(page)
+        tk.Label(inner, text="Resource Types", bg=SURFACE, fg=TEXT, font=font(13, True)).pack(anchor="w")
+        tk.Label(inner, text=("What each slot of this gamemode can be." if several
+                              else "What this gamemode can show.")
+                 + " You can choose more than one type. The list menu only offers lists with a chosen "
+                   "type, and only that part of a list is shown. Progress is kept when you switch a "
+                   "type off.", bg=SURFACE, fg=MUTED, font=font(11), justify="left",
+                 wraplength=px(440)).pack(anchor="w", pady=(px(2), px(8)))
+        for slot, name, _first in mode.SLOTS:
+            if several:
+                tk.Label(inner, text=name, bg=SURFACE, fg=TEXT, font=font(12, True)).pack(
+                    anchor="w", pady=(px(4), px(4)))
+            row = self.slot_rows[mode.key, slot] = tk.Frame(inner, bg=SURFACE)
+            row.pack(fill="x")
+            self.fill_slot_row(mode, slot)
+        return card
+
+    def fill_slot_row(self, mode, slot):
+        """(Re)makes the buttons of one slot, four in a row. Also called when the resource types
+        changed (types_changed in resource_window.py)."""
+        row = self.slot_rows[mode.key, slot]
+        for child in row.winfo_children():
+            child.destroy()
+        buttons = self.mode_widgets[mode.key, ("slot", slot)] = {}
+        for i, kind in enumerate(TYPE_KEYS):
+            buttons[kind] = RoundButton(row, fit_text(TYPE_NAMES[kind], self.f_card, px(114)),
+                                        lambda k=kind: mode.toggle_slot_type(slot, k), "neutral",
+                                        width=px(130), height=px(34), size=11, canvas_bg=SURFACE)
+            buttons[kind].grid(row=i // 4, column=i % 4, padx=(0, px(7)), pady=(0, px(6)))
+
+    def types_card(self, page):
+        """Resources tab: the Custom Resource Types card. Returns the card."""
+        card, inner = self.new_card(page)
+        tk.Label(inner, text="Custom Resource Types", bg=SURFACE, fg=TEXT, font=font(13, True)).pack(anchor="w")
+        tk.Label(inner, text="Characters, Perks, Equipment and Add-Ons are always there. Add types of your own, "
+                             "for example Maps: they get their own All list and tag, and you can choose them in "
+                             "resource files, lists and gamemodes (Gameplay > Resource Types).",
+                 bg=SURFACE, fg=MUTED, font=font(11), justify="left",
+                 wraplength=px(440)).pack(anchor="w", pady=(px(2), px(8)))
+        # Filled with one row per type by refresh_types_card (resource_window.py).
+        self.types_box = tk.Frame(inner, bg=SURFACE)
+        self.types_box.pack(fill="x")
+        self.type_button = RoundButton(inner, "Add Type\u2026", self.add_type, "primary", width=px(140),
+                                       height=px(38), size=11, canvas_bg=SURFACE)
+        self.type_button.pack(anchor="w", pady=(px(6), 0))
+        self.refresh_types_card()
         return card
 
     def mode_card(self, page, mode, title, text, switch=None, number=None, choice=None):

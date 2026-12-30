@@ -124,7 +124,7 @@ class Picking(Gamemode):
 
     def kept(self):
         """Does the padlock keep the selected character, because it is not completed yet?"""
-        return (self.completion_required and self.current in self.app.characters
+        return (self.completion_required and self.current in self.playing
                 and not self.is_done(self.current))
 
     def held(self):
@@ -190,7 +190,7 @@ class Picking(Gamemode):
         if self.came_after is not None:
             # It has just won, which may have moved it to another place (Not Completed First)
             lid, won, after = self.came_after
-            if (lid, won) == (self.app.active_list, self.current) and after in self.app.characters \
+            if (lid, won) == (self.list_id, self.current) and after in self.playing \
                     and not self.is_done(after):
                 return after
         playing = self.app.play_order()
@@ -237,7 +237,7 @@ class Picking(Gamemode):
         self.cancel_go_on()
         if self.picking != "order":
             return
-        lid, played, now = self.app.active_list, self.current, self.progress()["run"]
+        lid, played, now = self.list_id, self.current, self.progress()["run"]
         matches = len(now["matches"]) if now else 0
 
         def step():
@@ -250,19 +250,19 @@ class Picking(Gamemode):
                 # (Without the completion progress nothing gets completed: simply the next one.)
                 if to is None and (self.is_done(played) or not self.tracks):
                     target = self.order_next()
-                if target in self.app.characters:
+                if target in self.playing:
                     self.follow_order(to=target)
         self.go_on_job = self.app.after(max(600, round(seconds * 1000)), step)
 
     def return_to(self, lid, name):
         """In order: a step with character name was undone, so it is its turn again. The caller
         saves and redraws."""
-        if self.picking == "order" and self.is_open(lid) and name in self.app.characters:
+        if self.picking == "order" and self.is_open(lid) and name in self.playing:
             self.app.current = self.app.shown = name
 
     def opened(self):
         """Opened, or Settings closed: in order, somebody has to be selected who is still open."""
         super().opened()
         self.app.update_loading_hint()
-        if self.current not in self.app.characters or self.is_done(self.current):
+        if self.current not in self.playing or self.is_done(self.current):
             self.follow_order(quiet=True, to=self.order_next())

@@ -195,9 +195,11 @@ def parse_alternates(originals, entries):
     return out
 
 
-def zip_entries(zf):
-    """(originals {name: member}, alternates [(name, member)], skipped names) of the images
-    in a zip. Folders are flattened, macOS clutter skipped, the first of two equal names wins.
+def zip_entries(zf, folders=("",)):
+    """({folder: (originals {name: member}, alternates [(name, member)])}, skipped names) of the
+    images in a zip. Folders are flattened, macOS clutter skipped, the first of two equal names wins.
+    folders: the ones to read (with "/", "" = the whole zip), from the resource file (resources.py).
+    An image belongs to the innermost of them it lies in; images outside of all are ignored.
     Images inside a folder called alternates are alternates; the others must be named like
     "01 The Trapper.png".
 
@@ -205,7 +207,10 @@ def zip_entries(zf):
     example "Killers/01 The Trapper.png"); name is only the last part of it. Called by
     locations.py when a zip location is read.
     """
-    originals, alts, skipped = {}, [], []
+    out, skipped = {folder: ({}, []) for folder in folders}, []
+    # {its parts in lower case: folder}, the longest first
+    wanted = sorted((([p.lower() for p in f.split("/") if p], f) for f in folders),
+                    key=lambda x: -len(x[0]))
     # Sorted (ignoring case) so "the first of two equal names" is always the same one.
     for member in sorted(zf.namelist(), key=str.lower):
         if member.endswith("/"):
@@ -218,14 +223,19 @@ def zip_entries(zf):
         if (not base or base.startswith("._") or "__MACOSX" in parts
                 or os.path.splitext(base)[1].lower() not in IMAGE_EXTS):
             continue
+        low = [d.lower() for d in parts[:-1]]
+        folder = next((f for path, f in wanted if low[:len(path)] == path), None)
+        if folder is None:
+            continue
+        originals, alts = out[folder]
         # Inside an "alternates" folder at any depth (any upper/lower case).
-        if ALT_DIR in [d.lower() for d in parts[:-1]]:
+        if ALT_DIR in low:
             alts.append((base, member))
         elif valid_name(base):
             originals.setdefault(base, member)
         else:
             skipped.append(base)
-    return originals, alts, skipped
+    return out, skipped
 
 
 # ---------- Reading images (threads, disk cache) ----------

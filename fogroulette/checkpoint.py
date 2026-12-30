@@ -213,7 +213,7 @@ class Checkpoint(Roulette):
 
     def risk_in_play(self):
         """The characters completed since the last checkpoint, without excluded ones."""
-        playing = set(self.app.characters)
+        playing = set(self.playing)
         return [c for c in self.check["risk"] if c in playing]
 
     def at_risk(self, name):
@@ -236,7 +236,7 @@ class Checkpoint(Roulette):
     def flags(self):
         """The flags on the completion bar: [(completed characters, reached?)]. Excluded
         characters do not count, as in the bar itself."""
-        playing, total, at, out = set(self.app.characters), len(self.app.characters), 0, []
+        playing, total, at, out = set(self.playing), len(self.playing), 0, []
         for group in self.check["saved"]:
             at += len(playing & set(group))
             out.append((at, True))
@@ -260,7 +260,7 @@ class Checkpoint(Roulette):
         button = self.portrait_button()
         if self.app.rolling or button is None or not button[2]:
             return
-        lid, before, saved = self.app.active_list, self.snapshot(), len(self.risk_in_play())
+        lid, before, saved = self.list_id, self.snapshot(), len(self.risk_in_play())
         self.save_risk(self.check)
         self.check["placed"] += 1
         self.app.save_state()
@@ -359,7 +359,7 @@ class Checkpoint(Roulette):
     def to_finish(self):
         """Characters from the last checkpoint to the end of the run."""
         safe = len(self.done_set() - set(self.check["risk"]))
-        return len(self.app.characters) - safe
+        return len(self.playing) - safe
 
     def wins_bar_text(self, have, needed):
         """The text on the small bar: checkpoint_text, or "2 / 3 Wins"."""
@@ -441,7 +441,7 @@ class Checkpoint(Roulette):
 
     def lose_win(self, name):
         """Lost! with Losses Cost Wins, while the character has a win: it only loses that one."""
-        lid, before, wins = self.app.active_list, self.snapshot(), self.progress()["wins"]
+        lid, before, wins = self.list_id, self.snapshot(), self.progress()["wins"]
         entry = self.app.log_game("lost", name)
         match = self.app.add_match(self, "lost", name)
         self.uncount_win(self.progress(), name)
@@ -473,11 +473,11 @@ class Checkpoint(Roulette):
         if self.wins_needed and self.losses_cost_wins and self.progress()["wins"].get(name):
             self.lose_win(name)
             return
-        lid, before, check = self.app.active_list, self.snapshot(), self.check
+        lid, before, check = self.list_id, self.snapshot(), self.check
         entry = self.app.log_game("lost", name)
         match = self.app.add_match(self, "lost", name)
         # Excluded characters are opened as well, but nobody sees them: they do not count.
-        wins, playing = self.progress()["wins"], set(self.app.characters)
+        wins, playing = self.progress()["wins"], set(self.playing)
         partly = {c: n for c, n in wins.items() if c not in self.completed}
         lost_wins = sum(n for c, n in partly.items() if c in playing) if self.wins_needed else 0
         took_checkpoint = bool(self.cost_checkpoints and check["saved"]
@@ -488,7 +488,7 @@ class Checkpoint(Roulette):
         self.completed.difference_update(gone)
         for c in [*gone, *partly]:
             wins.pop(c, None)
-        gone = [c for c in gone if c in self.app.characters]
+        gone = [c for c in gone if c in self.playing]
         check["lost"] += len(gone)
         self.note_run_start()
         spots = self.app.tick_spots(gone)        # where their ticks are, before the redraw

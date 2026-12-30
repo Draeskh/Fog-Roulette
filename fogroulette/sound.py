@@ -576,8 +576,14 @@ SOUND_EVENTS = {
     "pick_roll": ("shortcuts", "Rolling", "pick_roll"),
     "pick_order": ("shortcuts", "In Order", "pick_order"),
     "pick_free": ("shortcuts", "Free Picking", "pick_free"),
+    # The repetition buttons of Loadout Randomizer; they sound like the three above.
+    "repeat_none": ("shortcuts", "No Repetition", "pick_order"),
+    "repeat_reroll": ("shortcuts", "Reroll Allowed", "pick_roll"),
+    "repeat_free": ("shortcuts", "Repetition Allowed", "pick_free"),
+    "list_moved": ("actions", "Move a List", "pick_order"),   # let go after dragging; the In Order sound
     "locked": ("actions", "Character Locked", "locked"),
     "gamemode": ("actions", "Switch Gamemode", "gamemode"),
+    "game": ("actions", "Switch Game", "gamemode"),
 }
 
 

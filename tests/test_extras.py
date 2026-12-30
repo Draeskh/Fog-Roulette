@@ -124,10 +124,17 @@ class Window(unittest.TestCase):
                 self.assertLessEqual(tip.winfo_rootx() + tip.winfo_width(),
                                      app.search_box.winfo_rootx(), "the tip makes room")
             box = app.search_box
-            x = box.winfo_rootx() + box.winfo_width() // 2
-            y = box.winfo_rooty() + box.winfo_height() // 2
-            under = app.winfo_containing(x, y)
-            self.assertTrue(str(under).startswith(str(box)), "the search box is on top, not hidden")
+
+            def on_top():
+                """Is the search box what the mouse would meet there? The window is raised first:
+                other tests run at the same time, and their windows can lie over this one."""
+                app.attributes("-topmost", True)
+                app.lift()
+                app.update_idletasks()
+                under = app.winfo_containing(box.winfo_rootx() + box.winfo_width() // 2,
+                                             box.winfo_rooty() + box.winfo_height() // 2)
+                return str(under).startswith(str(box))
+            self.assertTrue(h.wait_until(app, on_top, 5), "the search box is on top, not hidden")
 
     def test_list_name_and_search_box_fit_a_narrowed_header(self):
         app = self.app

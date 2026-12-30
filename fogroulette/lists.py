@@ -2,12 +2,16 @@
 
 WHAT THIS FILE IS FOR
 A "list" is a group of characters with its own progress. There are three kinds:
-- "All Characters" (id MAIN_LIST = "main"): always there, holds every image, can't be
+- "All Characters" (id MAIN_LIST = "main"), "All Perks", "All Equipment", "All Add-Ons" and one
+  for every resource type of your own (ALL_LISTS in config.py): always there, hold everything of their resource type (resources.py), can't be
   renamed or removed.
 - one list per resource location (folder or zip), named after it. It is made and removed
   automatically together with its location (see ensure_folder_lists in locations.py). Its
   members are simply the images of that location.
 - your own lists: you choose the name and tick the characters that belong to it.
+Every list has tags by itself: the resource types that are in it (list_types in
+resource_window.py). A gamemode only offers the lists with the type it plays with, and only shows
+that part of them (list_members in state.py).
 Each list keeps its own excluded characters and, for every gamemode (gamemodes.py), its own
 completed characters, current pick and lost lives. Only one list is "open" (self.active_list); the grid and Roll use that one.
 
@@ -25,7 +29,9 @@ self.lists maps a list id (like "l3fa9c2") to a dict:
                The same in every gamemode.
     progress   {gamemode key: progress}: completed characters, the current pick, lives lost and
                the run, separate for every gamemode (config.new_progress, saves.py)
-self.list_order holds the ids in the order they are shown. app.py has shortcuts
+self.list_order holds the ids in your own order: new lists come last, and dragging a row in
+Settings changes it. lists_in_order gives the order shown, which can also be sorted (self.list_sort);
+your own order is kept meanwhile. app.py has shortcuts
 self.completed, self.archived and self.current that always mean the open list's values (the
 first and last in the open gamemode).
 
@@ -34,7 +40,9 @@ MAIN PARTS (in the order they appear)
 2. Choosing a list: open_list_menu (drop-down above the grid), switch_list.
 3. Creating, renaming, deleting lists, and changing who is in them.
 4. small_tile and edit_list_dialog: the "Edit List" window with tick boxes.
-5. The Lists card in Settings: select_settings_list, refresh_lists_card,
+5. The Lists card in Settings: lists_in_order, set_list_sort, show_list_order,
+   open_list_sort_menu, lists_moved, select_settings_list, refresh_lists_card (the rows are
+   moved by dragging.py),
    scroll_settings_to_lists.
 6. Excluded characters: exclude/restore (unarchive = the Undo of an Exclude), and the
    Excluded window (open_archive, refresh_archive_window).
@@ -50,12 +58,14 @@ TKINTER IDEAS USED HERE
   dialogs.py).
 """
 import random
+import re
 import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk
 from PIL import ImageTk
-from .config import BUILTIN_PREFIXES, MAIN_LIST, PROGRAM_PREFIX, new_list_data, swap_in_check
-from .theme import ACCENT, BG, BORDER, CARD, DIM, GOLD, GREEN_DARK, MUTED, TEXT, font, mix, px
+from .resources import TYPE_KEYS, TYPE_NAMES, TYPE_ONE, count_text
+from .config import ALL_LISTS, BUILTIN_PREFIXES, LIST_SORTS, MAIN_LIST, PROGRAM_PREFIX, new_list_data, swap_in_check
+from .theme import ACCENT, ACCENT2, BG, BORDER, CARD, DIM, GOLD, GREEN_DARK, MUTED, TEXT, font, mix, px
 from .graphics import check_badge, rounded_img
 from .widgets import RoundButton, fit_text
 
@@ -106,7 +116,7 @@ class ListsMixin:
         If it was open, All Characters is opened instead; the same for the list selected in
         Settings. Does not save or redraw; the caller does that.
         """
-        if lid == MAIN_LIST or lid not in self.lists:
+        if lid in ALL_LISTS or lid not in self.lists:
             return
         for mode in self.modes.values():
             run = mode.progress(lid)["run"]
@@ -116,6 +126,8 @@ class ListsMixin:
                 self.close_run(mode, lid)          # a won or lost one becomes a past run
         del self.lists[lid]
         self.list_order.remove(lid)
+        self.rebuild_owners()                      # what was assigned to a character by it (assign.py)
+        self.find_twins()
         if self.active_list == lid:
             self.active_list = MAIN_LIST
         if self.settings_list_sel == lid:
@@ -124,8 +136,8 @@ class ListsMixin:
     def open_list_menu(self):
         """The drop-down above the grid: choose which list is shown.
 
-        Called by a click on the list button above the grid. Shows every list (except those
-        of disabled locations) with its number of characters, a check mark on the open one,
+        Called by a click on the list button above the grid. Shows every list the open
+        gamemode can use (list_usable in resource_window.py) with its number of characters, a check mark on the open one,
         and "Manage Lists..." which opens the Lists part of Settings. The menu opens just
         below the button.
         """
@@ -133,9 +145,9 @@ class ListsMixin:
             return
         entries = [
             (self.lists[lid]["name"], lambda l=lid: self.switch_list(l),    # l=lid: this entry's id
-             lid == self.active_list, str(len(self.list_members(lid))))
-            for lid in self.list_order
-            if self.lists[lid].get("folder") not in self.disabled_locs]     # (Settings: disabled)
+             lid == self.active_list, str(len(self.in_game(self.list_members(lid)))))
+            for lid in self.lists_in_order()
+            if self.list_usable(lid)]
         entries += [None, ("Manage Lists\u2026", lambda: self.open_settings("lists"), False, "")]
         self.open_dropdown(self.list_button, entries)
 
@@ -206,7 +218,7 @@ class ListsMixin:
         """Asks for a new name for a list (any list but All Characters). Called by the
         "Rename" button in Settings. Saves and updates every place that shows the name."""
         lst = self.lists.get(lid)
-        if lst is None or lid == MAIN_LIST:
+        if lst is None or lid in ALL_LISTS:
             return
         name = self.prompt_text("Rename List", "New name of the list:", initial=lst["name"],
                                 ok="Rename", validate=lambda t: self.list_name_error(t, lid))
@@ -233,7 +245,7 @@ class ListsMixin:
         All Characters can't be deleted. Saves and redraws afterwards.
         """
         lst = self.lists.get(lid)
-        if lst is None or lid == MAIN_LIST or self.rolling:
+        if lst is None or lid in ALL_LISTS or self.rolling:
             return
         if lst.get("folder"):                      # a location's list goes with its location
             key = self.loc_keys.get(lst["folder"], "")      # the location's path or built-in key
@@ -337,8 +349,11 @@ class ListsMixin:
         only need redrawing when the changed list is the open one. The Undo bar goes: it could
         bring back a character that is not in the list any more."""
         self.hide_undo()
+        if self.lists[lid]["owner"]:
+            self.rebuild_owners()                  # (assign.py)
+            self.find_twins()
         self.save_state()
-        if lid == self.active_list:
+        if lid == self.active_list or self.lists[lid]["owner"]:
             self.rebuild_active()
             self.refresh_all()
             self.refresh_archive_window()
@@ -360,7 +375,7 @@ class ListsMixin:
         """Tick the characters that belong to a list.
 
         Opens the "Edit List" window for one of your own lists (automatic lists can't be
-        edited). Called by "Edit Characters" in Settings and right after a new list is made.
+        edited). Called by "Edit List" in Settings and right after a new list is made.
         Shows every character with a tick box, a filter box at the top, and Select all /
         Select none (which only touch the characters the filter shows). Changes are made on a
         copy ("staged") and only written to the list when Save is clicked; Cancel or Escape
@@ -369,10 +384,12 @@ class ListsMixin:
         lst = self.lists.get(lid)
         if lst is None or lst["files"] is None or self.rolling:
             return
-        if not self.all_files:
-            self.ask("No Characters Yet", "Add a resource location with character images first (Settings).")
+        everything = [c for ids in self.resources.values() for c in ids]     # characters first
+        if not everything:
+            self.ask("Nothing to Choose Yet", "Add a resource location with images first (Settings).")
             return
-        known = set(self.all_files)
+        known = set(everything)
+        kinds = [k for k in TYPE_KEYS if self.resources[k]]
         staged = set(lst["files"]) & known           # the ticks, changed by clicks until Save
         # Members the app does not know right now (location unreachable or removed) are not
         # shown, but Save keeps them (see save).
@@ -393,10 +410,22 @@ class ListsMixin:
                  anchor="w").pack(fill="x")
         sub_row = tk.Frame(body, bg=BG)
         sub_row.pack(fill="x", pady=(px(4), 0))
-        tk.Label(sub_row, text="Tick the characters that belong to this list.", bg=BG, fg=MUTED,
+        tk.Label(sub_row, text="Tick what belongs to this list.", bg=BG, fg=MUTED,
                  font=font(11)).pack(side="left")
         count_label = tk.Label(sub_row, bg=BG, fg=MUTED, font=font(11))
         count_label.pack(side="right")
+
+        # With more than one resource type: a button for each, to see only those.
+        show, kind_buttons = {"kind": None}, {}
+        if len(kinds) > 1:
+            kind_row = tk.Frame(body, bg=BG)
+            kind_row.pack(fill="x", pady=(px(12), 0))
+            for i, kind in enumerate([None] + kinds):        # four in a row
+                kind_buttons[kind] = RoundButton(
+                    kind_row, fit_text(TYPE_NAMES[kind], self.f_card, px(100)) if kind else "All",
+                    lambda k=kind: show_kind(k), "neutral" if kind else "primary", width=px(110),
+                    height=px(34), size=11)
+                kind_buttons[kind].grid(row=i // 4, column=i % 4, padx=(0, px(6)), pady=(0, px(4)))
 
         # The filter box. The BORDER-coloured frame with 1 px padding draws a thin outline.
         fbox = tk.Frame(body, bg=BORDER)
@@ -436,15 +465,15 @@ class ListsMixin:
             """Colours one row as ticked or not ticked."""
             on = name in staged
             bg = mix(ACCENT, CARD, .82) if on else CARD   # a light accent tint when ticked
-            row, box_, pic, lab = rows[name]
-            for w in (row, box_, pic, lab):
+            row, box_ = rows[name][:2]
+            for w in rows[name]:
                 w.configure(bg=bg)
             row.configure(highlightbackground=ACCENT if on else BORDER)
             box_.configure(image=chk_on if on else chk_off)
 
         def update_count():
             """Updates "N of M selected" at the top right."""
-            count_label.config(text=f"{len(staged)} of {len(self.all_files)} selected")
+            count_label.config(text=f"{len(staged)} of {len(everything)} selected")
 
         def toggle(name):
             """A click on a row: tick or untick it."""
@@ -455,7 +484,7 @@ class ListsMixin:
 
         # All rows are made once here. Filtering only hides and shows them (render), which is
         # much faster than building them again on every key press.
-        for name in self.all_files:
+        for name in everything:
             row = tk.Frame(inner, bg=CARD, highlightbackground=BORDER, highlightthickness=1,
                            cursor="hand2")
             box_ = tk.Label(row, image=chk_off, bg=CARD)
@@ -466,15 +495,27 @@ class ListsMixin:
                            anchor="w", justify="left")
             lab.pack(side="left", fill="x", expand=True)
             rows[name] = (row, box_, pic, lab)
+            if len(kinds) > 1:                       # what it is, at the right end
+                what = tk.Label(row, text=TYPE_ONE[self.char_type[name]], bg=CARD, fg=ACCENT2, font=font(10))
+                what.pack(side="right", padx=px(12))
+                rows[name] += (what,)
             # Every part of the row reacts to a click; n=name fixes the name for each row.
-            for w in (row, box_, pic, lab):
+            for w in rows[name]:
                 w.bind("<Button-1>", lambda e, n=name: toggle(n))
             paint(name)
 
         def visible_names():
-            """The characters whose name contains the filter text (ignoring case)."""
+            """Those whose name contains the filter text (ignoring case), of the chosen type."""
             q = fvar.get().strip().lower()
-            return [n for n in self.all_files if q in title(n).lower()]
+            return [n for n in everything if q in title(n).lower()
+                    and show["kind"] in (None, self.char_type[n])]
+
+        def show_kind(kind):
+            """A click on one of the type buttons (None = All)."""
+            show["kind"] = kind
+            for k, btn in kind_buttons.items():
+                btn.set_kind("primary" if k == kind else "neutral")
+            render()
 
         def render(*_):
             """Shows only the rows that match the filter, and scrolls back to the top.
@@ -523,6 +564,68 @@ class ListsMixin:
         self.run_modal(win, focus=fentry)             # (closed: register_scroll forgets it)
 
     # --- the "Lists" card in Settings ---
+    def lists_in_order(self):
+        """The ids of all lists in the order they are shown: here, in the drop-down above the grid,
+        in the right-click menu and in the Statistics.
+
+        Sorted by name (numbers in it by their value, so "Part 2" comes before "Part 10") or by
+        the number of images in them; the All lists stay on top then. Lists that are equal keep
+        your own order.
+        """
+        if self.list_sort == "own":
+            return list(self.list_order)
+        others = [lid for lid in self.list_order if lid not in ALL_LISTS]
+        if self.list_sort in ("name", "name_down"):
+            def key(lid):
+                """Text and numbers alternate, so only like is compared with like."""
+                parts = re.split(r"([0-9]+)", self.lists[lid]["name"].casefold())
+                return [int(p) if i % 2 else p for i, p in enumerate(parts)]
+        else:
+            def key(lid):
+                """How much is in the list."""
+                return sum(self.list_counts(lid).values())
+        # (reverse=True also keeps the order of equal ones)
+        return list(ALL_LISTS) + sorted(others, key=key, reverse=self.list_sort in ("name_down", "most"))
+
+    def set_list_sort(self, sort):
+        """Sorts the lists another way (a key of LIST_SORTS, config.py). Saves; the rows slide to
+        their new places."""
+        if sort == self.list_sort:
+            return
+        self.list_sort = sort
+        self.save_state()
+        self.show_list_order()
+
+    def show_list_order(self):
+        """The Lists card shows the present order and its name. The rows slide to their places;
+        they are not rebuilt, which would be seen as a flash."""
+        try:
+            if self.lists_box is None or not self.lists_box.winfo_exists():
+                return                         # Settings is closed
+            self.list_sort_button.set_text(f"{dict(LIST_SORTS)[self.list_sort]}  \u25be")
+            self.list_rows.reorder(self.lists_in_order())
+        except tk.TclError:
+            pass
+
+    def open_list_sort_menu(self):
+        """The drop-down of the "Sort Lists" button in the Lists card."""
+        self.open_dropdown(self.list_sort_button,
+                           [(text, lambda s=sort: self.set_list_sort(s), sort == self.list_sort, "")
+                            for sort, text in LIST_SORTS])
+
+    def lists_moved(self, order):
+        """A row of the Lists card was dragged and let go (dragging.py, which lets the rows slide
+        the rest of the way). order: all ids as they lie now.
+
+        That order becomes your own order, also when the lists were sorted before. A row that
+        was put back to its old place changes nothing.
+        """
+        if order != self.lists_in_order():
+            self.list_order, self.list_sort = list(order), "own"
+            self.save_state()
+            self.sound.play("list_moved")
+            self.show_list_order()
+
     def select_settings_list(self, lid):
         """A click on a list in the Settings card: select it for Rename / Edit / Remove.
         (This only selects it there; it does not open the list.)"""
@@ -532,9 +635,10 @@ class ListsMixin:
     def refresh_lists_card(self):
         """Redraws the "Lists" card in Settings from scratch.
 
-        One row per list: its name and a short info text (number of characters, excluded,
-        "built-in" / "location", "open"). The selected row is highlighted. Also enables or
-        disables the Rename / Edit characters / Remove list buttons for the selected list.
+        One row per list: a grip to drag it by (the whole row can be dragged), its name
+        and a short info text (what is in it, excluded, "built-in" / "location", "open"), and its tags (list_types).
+        The selected row is highlighted. Also enables or
+        disables the Rename / Edit List / Remove List buttons for the selected list.
         Does nothing while the Settings window is closed (self.lists_box is None then).
         Called after nearly every change to the lists.
         """
@@ -546,20 +650,19 @@ class ListsMixin:
             return
         if self.settings_list_sel not in self.lists:     # the selected list was deleted
             self.settings_list_sel = MAIN_LIST
-        for child in box.winfo_children():
-            child.destroy()
-        for lid in self.list_order:
+        old, rows = box.winfo_children(), {}
+        self.list_sort_button.set_text(f"{dict(LIST_SORTS)[self.list_sort]}  \u25be")
+        for lid in self.lists_in_order():
             lst = self.lists[lid]
             sel = lid == self.settings_list_sel
             bg = mix(ACCENT, CARD, .82) if sel else CARD
             row = tk.Frame(box, bg=bg, cursor="hand2", highlightthickness=1,
                            highlightbackground=ACCENT if sel else BORDER)
-            row.pack(fill="x", pady=px(3))
-            n = len(self.list_members(lid))
-            info = f"{n} character{'s' if n != 1 else ''}"
+            types = self.list_types(lid)             # its tags
+            info = count_text({k: n for k, n in self.list_counts(lid).items() if n or k in types}) or "Empty"
             # Only excluded characters the app knows right now are counted.
-            if lst["archived"] & set(self.all_files):
-                info += f"  \u00b7  {len(lst['archived'] & set(self.all_files))} excluded"
+            if lst["archived"] & set(self.sources):
+                info += f"  \u00b7  {len(lst['archived'] & set(self.sources))} excluded"
             if lst.get("folder"):
                 key = self.loc_keys.get(lst["folder"], "")
                 info += ("  \u00b7  built-in" if key.startswith(PROGRAM_PREFIX) else
@@ -567,21 +670,50 @@ class ListsMixin:
                          "  \u00b7  location")
                 if lst["folder"] in self.disabled_locs:
                     info += "  \u00b7  disabled"
+                elif lst["folder"] in self.locs_unread:
+                    info += "  \u00b7  not read"
+            if lst["owner"]:
+                info = f"For {self.owner_name(lst['owner'])}  \u00b7  " + info
             if lid == self.active_list:
                 info += "  \u00b7  open"
-            name_label = tk.Label(row, text=fit_text(lst["name"], self.f_card, px(190)), bg=bg,
+            grip = tk.Canvas(row, width=px(12), height=px(18), bg=bg, highlightthickness=0,
+                             cursor="fleur")               # six dots: "this can be moved"
+            for x in (px(3), px(9)):
+                for y in (px(3), px(9), px(15)):
+                    grip.create_oval(x - px(1.5), y - px(1.5), x + px(1.5), y + px(1.5), fill=MUTED, width=0)
+            grip.pack(side="left", padx=(px(10), 0))
+            texts = tk.Frame(row, bg=bg)
+            texts.pack(side="left", padx=(px(10), px(8)), pady=px(6))
+            name_label = tk.Label(texts, text=fit_text(lst["name"], self.f_card, px(230)), bg=bg,
                                   fg=TEXT, font=font(12, True), anchor="w")
-            name_label.pack(side="left", padx=(px(12), px(8)), pady=px(9))
-            info_label = tk.Label(row, text=info, bg=bg, fg=MUTED, font=font(11))
-            info_label.pack(side="right", padx=(0, px(12)))
-            for w in (row, name_label, info_label):
-                w.bind("<Button-1>", lambda e, l=lid: self.select_settings_list(l))
+            name_label.pack(fill="x")
+            info_label = tk.Label(texts, text=fit_text(info, self.f_tag, px(290)), bg=bg, fg=MUTED, font=font(10), anchor="w")
+            info_label.pack(fill="x")
+            tags = tk.Frame(row, bg=bg)
+            tags.pack(side="right", padx=(0, px(10)))
+            parts = [row, grip, texts, name_label, info_label, tags]
+            names = [TYPE_NAMES[kind] for kind in types]
+            if len(names) > 3:                      # more would not fit next to the name
+                names = names[:2] + [f"+{len(names) - 2}"]
+            for name in names:
+                tag = tk.Label(tags, text=name, bg=mix(ACCENT2, CARD, .82), fg=ACCENT2,
+                               font=font(9, True), padx=px(6), pady=px(2))
+                tag.pack(side="left", padx=(px(4), 0))
+                parts.append(tag)
+            rows[lid] = row
+            self.list_rows.bind(lid, *parts)         # a click selects it
+        # The new rows are drawn on top of the old ones first, so the list does not flash.
+        self.list_rows.set_rows(rows)
+        box.update_idletasks()
+        for child in old:
+            child.destroy()
         chosen = self.lists[self.settings_list_sel]
-        # All Characters can't be renamed or removed; only your own lists can be edited.
-        allowed = {"rename": self.settings_list_sel != MAIN_LIST,
+        # The All lists can't be renamed or removed; only your own lists can be edited.
+        allowed = {"rename": self.settings_list_sel not in ALL_LISTS,
                    "edit": chosen["files"] is not None,
-                   "delete": self.settings_list_sel != MAIN_LIST}
-        for key in ("rename", "edit", "delete"):
+                   "delete": self.settings_list_sel not in ALL_LISTS}
+        allowed["assign"] = self.can_assign(self.settings_list_sel)
+        for key in allowed:
             b = self.list_buttons.get(key)           # the buttons are made in settings.py
             if b is not None:
                 try:
@@ -762,7 +894,7 @@ class ListsMixin:
                      "grid, never picked by Roll and not counted in the progress. They are only "
                      "excluded on this list. Restore them any time.")
         names = [f for f in self.all_files if f in self.archived]
-        auto = [f for f in self.list_members() if self.is_auto_excluded(f) and f not in self.archived]
+        auto = [f for f in self.in_game(self.list_members()) if self.is_auto_excluded(f) and f not in self.archived]
         if not names and not auto:
             tk.Label(self.archive_inner, bg=BG, fg=MUTED, font=font(12), justify="center",
                      text="No excluded characters.\n\nRight-click a character or use "

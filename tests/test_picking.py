@@ -30,7 +30,9 @@ class Picking(unittest.TestCase):
         return self.c.index(self.app.current) + 1 if self.app.current else None
 
     def goes_on_to(self, n):
-        """Does the app select character n by itself?"""
+        """Does the app select character n by itself? It must not be selected already: then the test
+        would pass or fail depending on how fast the computer is."""
+        self.assertNotEqual(self.turn(), n, "selected already, so there is nothing to wait for")
         return h.wait_until(self.app, lambda: self.turn() == n, 6)
 
     def shortcut(self):
@@ -173,14 +175,15 @@ class Picking(unittest.TestCase):
         self.assertEqual(self.turn(), 1)
         mode.mark_completed()
         self.assertTrue(self.goes_on_to(2))
-        app.set_sort("open", True)
-        mode.mark_completed()
-        self.assertTrue(self.goes_on_to(3))
-        mode.set_completion_enabled(False)
-        app.set_sort("number", True)
-        self.assertEqual(self.turn(), 3, "nothing gets completed: it stays, and goes on from there")
+        app.set_sort("open", True)                   # completed ones first, then 3, 2
+        self.assertEqual(self.turn(), 3)
         mode.mark_completed()
         self.assertTrue(self.goes_on_to(2))
+        mode.set_completion_enabled(False)
+        app.set_sort("number", True)
+        self.assertEqual(self.turn(), 2, "nothing gets completed: it stays, and goes on from there")
+        mode.mark_completed()
+        self.assertTrue(self.goes_on_to(1))
 
     def test_the_padlock_keeps_the_character_when_sorting(self):
         app = self.app

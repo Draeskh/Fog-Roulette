@@ -65,8 +65,9 @@ import shutil
 import time
 import tkinter as tk
 from tkinter import filedialog
-from .config import (checked_check, good_time, newest_id_files, read_json_file, APP_DIR, BACKUP_MARKER, BACKUP_STATE, BACKUP_VERSION, BEFORE_RESTORE,
-                     BUILTIN_PREFIXES, CUSTOM_ICON, DISABLED_TEXT, LOG_FILE, MAIN_LIST, SORT_MODES,
+from .resources import custom_types, place_all_list, set_custom_types
+from .config import (ALL_LISTS, all_lists, checked_check, good_time, newest_id_files, read_json_file, APP_DIR, BACKUP_MARKER, BACKUP_STATE, BACKUP_VERSION, BEFORE_RESTORE,
+                     BUILTIN_PREFIXES, CUSTOM_ICON, DISABLED_TEXT, LIST_SORTS, LOG_FILE, MAIN_LIST, SORT_MODES,
                      SOUND_FILE, STATE_FILE, STATE_FORMAT,
                      LISTS_DIR, WINDOW_SIZES, id_file_path, id_files, id_of_file, log_error,
                      log_info, move_into_gamemodes, move_old_data, move_renamed_folders, new_list_data,
@@ -113,6 +114,9 @@ class StateMixin:
         """
         data, self.state_data = self.state_data, None
         move_into_gamemodes(self.modes["roulette"].name)    # saves and statistics before 0.1.6
+        set_custom_types((data or {}).get("resource_types"))       # first: everything else uses them
+        self.lists = all_lists()
+        self.list_order = list(self.lists)
         self.load_registry()                     # the characters (characters.py)
         where = self.read_location_files((data or {}).get("location_order"),       # locations.py
                                          (data or {}).get("location_copy"))
@@ -247,7 +251,9 @@ class StateMixin:
             # Roulette, and its settings were directly in the state.
             saved = data.get("gamemodes") if isinstance(data.get("gamemodes"), dict) else {"roulette": data}
             for key, mode in self.modes.items():
-                mode.load_settings(saved[key] if isinstance(saved.get(key), dict) else {})
+                own = saved[key] if isinstance(saved.get(key), dict) else {}
+                mode.load_settings(own)
+                mode.load_slots(own.get("slots"))
             self.mode = self.modes.get(data.get("gamemode"), self.modes["roulette"])
             if isinstance(data.get("headline"), str):
                 self.headline = data["headline"][:HEADLINE_MAX]
@@ -278,10 +284,17 @@ class StateMixin:
             if isinstance(data.get("sound_files"), dict):
                 self.sound.load_custom(data["sound_files"])
             self.tags_always = bool(data.get("tags_always", False))
+            self.resource_tags = bool(data.get("resource_tags", False))
+            self.owner_tags = bool(data.get("owner_tags", True))
+            self.game = data["game"] if isinstance(data.get("game"), str) else ""      # games.py
+            told = data.get("unread_told")                                 # resource_window.py
+            self.unread_told = {x for x in told if isinstance(x, str)} if isinstance(told, list) else set()
             self.tags_numbers = bool(data.get("tags_numbers", True))
             if data.get("sort_by") in dict(SORT_MODES):                     # grid.py
                 self.sort_by = data["sort_by"]
             self.sort_reverse = bool(data.get("sort_reverse", False))
+            if data.get("list_sort") in dict(LIST_SORTS):                  # lists.py
+                self.list_sort = data["list_sort"]
             off = data.get("disabled_locations")                           # locations.py
             self.disabled_locs = ({x for x in off if isinstance(x, str)}
                                   if isinstance(off, list) else set())
@@ -356,12 +369,12 @@ class StateMixin:
                                   for i, k in sorted(self.loc_keys.items())},
                 # The lists themselves are in their own files (save_lists); here only their
                 # order and which one is open.
-                "list_order": list(self.list_order),
-                "active_list": self.active_list,
+                "list_order": list(self.list_order), "list_sort": self.list_sort,
+                "active_list": self.mode.list_id,
                 "icon": self.icon_choice,
                 "custom_frame": self.frame_pref,
                 "gamemode": self.mode.key,              # the open one, and the settings of all
-                "gamemodes": {k: m.settings_data() for k, m in self.modes.items()},
+                "gamemodes": {k: dict(m.settings_data(), slots=m.slots_data()) for k, m in self.modes.items()},
                 "headline": self.headline,
                 "font_family": self.font_family,
                 "font_bold": self.font_bold,
@@ -375,7 +388,11 @@ class StateMixin:
                 "lost_animation": self.lost_animation,
                 "checkpoint_animation": self.checkpoint_animation,
                 "progress_animation": self.progress_animation,
-                "tags_always": self.tags_always,
+                "resource_types": custom_types(),
+                "tags_always": self.tags_always, "resource_tags": self.resource_tags,
+                "owner_tags": self.owner_tags,
+                "game": self.game,
+                "unread_told": sorted(self.unread_told),
                 "tags_numbers": self.tags_numbers,
                 "sort_by": self.sort_by, "sort_reverse": self.sort_reverse,   # the grid's order
                 "auto_exclude_missing": self.auto_exclude_missing,
@@ -396,7 +413,7 @@ class StateMixin:
         lst = self.lists[lid]
         return {"id": lid, "name": lst["name"],
                 # folder: the location id of a location's list, None otherwise
-                "folder": lst.get("folder"),
+                "folder": lst.get("folder"), "owner": lst["owner"],
                 # files None = "automatic" list (All Characters or a location list)
                 "files": None if lst["files"] is None else sorted(lst["files"]),
                 "archived": sorted(lst["archived"]),             # = excluded
@@ -512,8 +529,8 @@ class StateMixin:
         """Rebuilds the lists (with their progress) from saved data. Called by apply_state.
 
         Rules:
-        - "All Characters" (MAIN_LIST) always exists already; only its progress and excluded
-          characters are loaded.
+        - "All Characters", "All Perks" and the others in ALL_LISTS always exist already; only
+          their place, progress and excluded characters are loaded.
         - A resource location's list refers to its location by id ("folder"). It is only kept
           while that location is still known: a built-in zip is always kept, a folder or zip
           of the user's must be in self.folders. Lists of locations that are gone are skipped.
@@ -527,14 +544,18 @@ class StateMixin:
         # they come from their own files (read_list_files).
         runs = self.read_current_runs() if "lists" not in data else {}       # saves.py
         entries = data["lists"] if "lists" in data else self.read_list_files(data.get("list_order"))
+        seen = set()
         if isinstance(entries, list):
             for entry in entries:
                 if not isinstance(entry, dict):
                     continue
                 lid = str(entry.get("id", ""))
                 folder = entry.get("folder") if isinstance(entry.get("folder"), str) else None
-                if lid == MAIN_LIST:
-                    target = self.lists[MAIN_LIST]
+                if lid in ALL_LISTS:
+                    target = self.lists[lid]
+                    seen.add(lid)
+                    self.list_order.remove(lid)              # it can have been moved as well
+                    self.list_order.append(lid)
                 elif lid and lid not in self.lists:
                     if folder is not None:                   # the list of a resource location
                         # folder is the location's id; its key must be a built-in zip or
@@ -553,11 +574,16 @@ class StateMixin:
                     continue
                 self.lists_kept.discard(lid)
                 target["archived"] = names(entry.get("archived"))
+                if isinstance(entry.get("owner"), str) and lid not in ALL_LISTS:
+                    target["owner"] = entry["owner"] or None                    # assign.py
                 for key in self.modes:
                     try:
                         self.load_progress(progress_of(target, key), entry, key, runs.get((key, lid)))
                     except Exception as err:     # strange data in one list must not stop the others
                         log_error(f"Part of the progress of \u201c{target['name']}\u201d could not be read", err)
+        for lid in [x for x in ALL_LISTS if x != MAIN_LIST and x not in seen]:
+            self.list_order.remove(lid)                      # new since then: with the other All lists
+            place_all_list(self.list_order, lid)
         if data.get("active_list") in self.lists:
             self.active_list = data["active_list"]
 
@@ -593,25 +619,37 @@ class StateMixin:
         prog["current"] = cur if isinstance(cur, str) else None
         prog["run_start"] = good_time(saved.get("run_start"))
 
-    def list_members(self, lid=None):
+    def list_members(self, lid=None, kind=None):
         """The characters that belong to a list (the main list has them all).
 
-        lid: the list id; None means the list that is open now. Returns a new Python list of
-        character ids, and only of characters the app knows right now (self.all_files, from
+        lid: the list id; None means the list that is open now. kind: only this
+        resource type (resources.py); None means all types of the open gamemode. Returns a new Python list of
+        character ids, and only of characters the app knows right now (self.resources, from
         the last scan). A character whose image went missing is still known - it shows the
         placeholder picture (characters.py):
         - a location's list: the characters of that location,
-        - All Characters (files is None): every character,
+        - All Characters, All Perks and so on: everything of their type,
         - a list of your own: its members that are known right now, in All Characters order.
         Members that are not known now (their location is unreachable or removed, or they
         were forgotten) stay saved in the list, they are just not returned.
         """
-        lst = self.lists[lid or self.active_list]
-        if lst.get("folder"):
-            return list(self.folder_files.get(lst["folder"], []))
-        if lst["files"] is None:
-            return list(self.all_files)
-        return [f for f in self.all_files if f in lst["files"]]
+        lid, kinds = lid or self.active_list, [kind] if kind else self.mode.types()
+        lst, found = self.lists[lid], []
+        for kind in kinds:
+            if lid in ALL_LISTS:
+                found += self.resources[kind] if ALL_LISTS[lid][0] == kind else []
+            elif lst.get("folder"):
+                found += [c for c in self.folder_files.get(lst["folder"], []) if self.char_type.get(c) == kind]
+            else:
+                found += [c for c in self.resources[kind] if c in lst["files"]]
+        return found
+
+    @property
+    def all_files(self):
+        """Every known id the open gamemode can show, whatever the list: those of its resource
+        types (types in gamemodes.py), one type after the other, each in its sort order. Only of the
+        game that is shown (games.py)."""
+        return self.in_game(c for kind in self.mode.types() for c in self.resources[kind])
 
     def rebuild_active(self):
         """The characters in play: the list's members except its excluded ones (and those
@@ -621,15 +659,30 @@ class StateMixin:
         excluded characters change, and after every scan. Also clears the current pick if it
         is no longer in play, and makes the big portrait (self.shown) follow it.
         It does not redraw anything; the caller does that (usually with refresh_all).
+        A list that the gamemode can't use any more (list_usable in resource_window.py) can't stay
+        open: All Characters is opened instead, or the All list of another type when the gamemode
+        does not show characters (or the game has none; without anything it stays empty).
         """
+        if not self.list_usable(self.active_list):
+            fitting = [lid for lid, (kind, _name) in ALL_LISTS.items() if kind in self.mode.types()]
+            self.active_list = next((lid for lid in fitting if self.list_usable(lid)), fitting[0])
+        self.mode.list_opened(self.active_list)
         # self.archived is the open list's excluded set (a property in app.py).
         # is_auto_excluded: no image while "Exclude characters without an image" is on.
-        self.characters = [f for f in self.list_members()
-                           if f not in self.archived and not self.is_auto_excluded(f)]
-        if self.current not in self.characters:
+        self.characters = self.play_pool(self.active_list, self.mode.types())
+        playing = self.mode.playing
+        if self.current not in playing:
             self.current = None
-        if self.shown not in self.characters:
+        if self.shown not in playing:
             self.shown = self.current
+        self.mode.resources_changed()
+
+    def play_pool(self, lid, kinds):
+        """The members of a list that have one of these resource types and are in play: not
+        excluded on it, by hand or automatically, and of the game that is shown."""
+        out = self.lists[lid]["archived"]
+        return [c for kind in kinds for c in self.in_game(self.list_members(lid, kind))
+                if c not in out and not self.is_auto_excluded(c)]
 
     def is_done(self, name):
         """Shown as completed, and no longer rolled? The open gamemode decides (gamemodes.py).
@@ -911,8 +964,9 @@ class StateMixin:
         self.hide_undo()                                 # (it belongs to what was there before)
         # Must happen before apply_state: apply_state adds to these instead of replacing them.
         self.folders = []                                # start from an empty app, then fill it
-        self.lists = {MAIN_LIST: new_list_data("All Characters", None)}
-        self.list_order = [MAIN_LIST]
+        set_custom_types(data["state"].get("resource_types"))
+        self.lists = all_lists()
+        self.list_order = list(self.lists)
         self.lists_written, self.lists_kept = {}, set()  # save_lists writes every list anew
         self.active_list = MAIN_LIST
         self.styles = {}
@@ -938,12 +992,13 @@ class StateMixin:
             win.destroy()
             # A short pause (60 ms) lets tkinter finish closing the old window first.
             self.after(60, self.open_settings)
-        missing = [self.loc_map[k].title for k, err in self.loc_status.items()
-                   if err and err != DISABLED_TEXT]                   # (disabled is not missing)
+        missing = [self.loc_title(self.loc_map[k].id) for k, err in self.loc_status.items()
+                   if err and err != DISABLED_TEXT                    # (disabled is not missing, and
+                   and self.loc_map[k].id not in self.locs_unread]    # neither is "No Resource File")
         # 120 ms: shown after the Settings window has reopened, so the message is on top.
         self.after(120, lambda: self.ask(
             "Backup Restored",
-            f"{len(self.all_files)} characters are loaded."
+            f"Loaded: {self.loaded_text()}."
             + ("\n\nNot found on this PC: " + ", ".join(missing[:5])        # at most 5 names
                + ("\u2026" if len(missing) > 5 else "")
                + "\nTheir progress is kept, and comes back when the folder is available again."

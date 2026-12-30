@@ -24,17 +24,24 @@ What Is Tested
 - saving     safe saving, the safety copy, backup & restore, the problem log, one file
              per list (renamed and removed with it, names may repeat), and the move of
              the old "history" folder and errors.log to "statistics" and "logs"
+- loadout    Loadout Randomizer: rolling all or one part, locks, rerolls, repetition, its three lists, matches and
+             Undo; perks and add-ons that belong to a character (lists and subfolders)
 - locations  folders, zips, the resources folder, rescan, alternate styles,
              progress kept when a folder is empty or missing for a while
+- resources  the resource file (fog_roulette.json): what it can say and get wrong, in folders and
+             zips, locations without one, the types of lists, the Create / Edit window,
+             the types a gamemode shows, resource types of your own
 - saves      one save file per run with its matches (undo, reset, restart, backups,
              older progress), sound.json and the version file
-- lists      own lists, per-list progress and excluded characters
+- lists      own lists, per-list progress and excluded characters, sorting the lists and
+             dragging them into another order
 - game       rolling, completing, lives, the Game lost and Congratulations pop-ups
 - animations every animation of the portrait, when they play, and the choice in Settings
 - dropdown   the big menus of the drop-down buttons: size, mouse, keyboard, scrolling
 - gamemodes  switching gamemodes: separate progress, settings, selected character and
              Statistics, the same lists and excluded characters, and saves and
              Statistics from before 0.1.6 becoming those of Roulette
+- games      the drop-down with the games: which characters and lists it shows, Reset, restart
 - matchpoint Matchpoint Roulette: wins per character, Losses Cost Wins, Completion
              Required, the trophy, changing Wins Needed during a run
 - checkpoint Checkpoint Roulette: checkpoints, losses, the padlock, its options,

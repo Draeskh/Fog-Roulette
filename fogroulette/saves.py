@@ -77,13 +77,13 @@ class SavesMixin:
         """Adds a match ("won" or "lost") of character name to the open list's run. Called by
         the gamemode (roulette.py: mark_completed and lose_life), which saves afterwards.
         Returns the match, so Undo can take back exactly this one."""
-        run = self.open_run(mode, self.active_list)
+        run = self.open_run(mode, mode.list_id)
         if run["result"] == "won":           # played on, because there are open characters again
             run["result"] = run["end"] = None
         match = {"char": name, "name": self.label_name(name), "result": result, "t": time.time()}
         run["matches"].append(match)
         del run["matches"][:-MATCHES_MAX]
-        run["total"] = len(self.characters)
+        run["total"] = len(mode.playing)
         run["lives"] = mode.run_lives()
         return match
 

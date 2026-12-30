@@ -275,9 +275,9 @@ class LoadingWindow(unittest.TestCase):
             self.assertIn("Reading locations\u2026  2 / 2  \u00b7  Survivors", text)
             self.assertIn("Matching characters\u2026", text)
             steps = ("Reading settings", "Reading characters\u2026  1 / 2", "Reading lists",
-                     "Reading save files\u2026  3 / 3  \u00b7  Checkpoint Roulette",
-                     "Reading statistics\u2026  2 / 3  \u00b7  Matchpoint Roulette", "Building the window",
-                     "Preparing gamemodes\u2026  1 / 3  \u00b7  Roulette", "Reading locations", "Matching characters")
+                     "Reading save files\u2026  3 / 4  \u00b7  Checkpoint Roulette",
+                     "Reading statistics\u2026  2 / 4  \u00b7  Matchpoint Roulette", "Building the window",
+                     "Preparing gamemodes\u2026  1 / 4  \u00b7  Roulette", "Reading locations", "Matching characters")
             places = [text.find(s) for s in steps]
             self.assertNotIn(-1, places, steps)
             self.assertEqual(places, sorted(places), "in this order")

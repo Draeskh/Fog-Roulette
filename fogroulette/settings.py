@@ -14,7 +14,7 @@ classes, one per area. Python puts them together into one class, so `self` here 
 the one main window, and methods from all the other mixin files can be called on it.
 
 Main parts, in order:
-1. SETTINGS_TABS: the seven tabs and their order (Characters, Gameplay, Sound,
+1. SETTINGS_TABS: the seven tabs and their order (Resources, Gameplay, Sound,
    Statistics, Appearance, Data, About).
 2. open_settings(): builds the whole window. Layout: a fixed header (title + seven tab
    buttons), a scrollable middle that shows the page of the open tab, and a fixed footer
@@ -71,7 +71,7 @@ from . import shortcut, theme
 CENTRED_TABS = {"about"}      # tabs whose card sits in the middle of the window
 # (key, text on the tab button), in the order shown. The key is used in code and is saved as
 # self.settings_tab (the tab to show next time); the text can be changed freely.
-SETTINGS_TABS = [("characters", "Characters"), ("gameplay", "Gameplay"), ("sound", "Sound"),
+SETTINGS_TABS = [("characters", "Resources"), ("gameplay", "Gameplay"), ("sound", "Sound"),
                  ("history", "Statistics"), ("appearance", "Appearance"), ("data", "Data"),
                  ("about", "About")]
 
@@ -150,12 +150,13 @@ class SettingsMixin(SettingsCardsMixin):
         group_cards.append(self.sound_files_card(pages["sound"]))
 
         # ----- Gameplay tab: the cards of every gamemode, under its name -----
-        self.mode_widgets = {}
+        self.mode_widgets, self.slot_rows = {}, {}
         mode_cards = []
         for mode in self.modes.values():
             mode_cards.append(tk.Label(pages["gameplay"], text=mode.name, bg=BG, fg=HEAD_COLOR,
                                        font=font(15, True), anchor="w"))
             mode_cards += [self.mode_card(pages["gameplay"], mode, **c) for c in mode.setting_cards()]
+            mode_cards.append(self.slots_card(pages["gameplay"], mode))
         mode_cards.append(tk.Label(pages["gameplay"], text="Every Gamemode", bg=BG, fg=HEAD_COLOR,
                                    font=font(15, True), anchor="w"))
         self.update_mode_cards()
@@ -170,7 +171,7 @@ class SettingsMixin(SettingsCardsMixin):
 
         # Which cards go on which tab, top to bottom. To move a card, change it here.
         cards_of = {
-            "characters": [self.locations_card, self.numbers_card, self.missing_card, self.lists_overview_card],
+            "characters": [self.locations_card, self.types_card, self.numbers_card, self.missing_card, self.lists_overview_card],
             "gameplay": [self.undo_card], "sound": [self.sound_card], "history": [self.history_card],
             "appearance": [self.headline_card, self.animations_card, self.font_card, self.tags_card,
                            self.window_size_card, self.window_frame_card, self.icon_card],
@@ -750,9 +751,9 @@ class SettingsMixin(SettingsCardsMixin):
             pass
 
     def update_tags_card(self):
-        """Sets the three On/Off buttons of the Location Tags card."""
+        """Sets the On/Off buttons of the Tags on Cards card."""
         try:
-            for attr in ("tags_doublets", "tags_numbers", "tags_always"):
+            for attr in ("tags_doublets", "tags_numbers", "tags_always", "resource_tags", "owner_tags"):
                 btn = getattr(self, attr + "_toggle", None)
                 if btn is not None:
                     on = getattr(self, attr)
@@ -884,7 +885,7 @@ class SettingsMixin(SettingsCardsMixin):
         catch tk.TclError instead.
         """
         self.save_headline_now()
-        self.mode_widgets = {}
+        self.mode_widgets, self.slot_rows = {}, {}
         # Lets the open gamemode apply changes that wait for Settings to close (a moment later,
         # when this window is gone; not when the whole app is closing).
         if not self.closing:
@@ -896,6 +897,7 @@ class SettingsMixin(SettingsCardsMixin):
         self.font_note = self.font_restart = self.font_preview = None
         self.font_buttons, self.font_bold_toggle = {}, None
         self.history_toggle = self.roll_history_toggle = None
+        self.resource_tags_toggle = self.owner_tags_toggle = None
         self.tags_doublets_toggle = self.tags_always_toggle = self.auto_exclude_toggle = None
         self.tags_numbers_toggle = None
         self.missing_info = None
@@ -1013,6 +1015,10 @@ class SettingsMixin(SettingsCardsMixin):
         whenever a setting changes; does nothing while Settings is closed."""
         try:
             for (key, attr), widget in self.mode_widgets.items():
+                if isinstance(attr, tuple):          # ("slot", its key): one or more are chosen
+                    for kind, btn in widget.items():
+                        btn.set_kind("primary" if kind in self.modes[key].slot_types[attr[1]] else "neutral")
+                    continue
                 value = getattr(self.modes[key], attr)
                 if isinstance(widget, dict):         # a row of buttons, one of them chosen
                     for choice, btn in widget.items():
@@ -1026,13 +1032,23 @@ class SettingsMixin(SettingsCardsMixin):
             pass
 
     def apply_headline(self):
-        """Shows self.headline above the main portrait, as big as fits.
+        """Shows self.headline in the middle of the window, as big as fits.
 
-        fit (widgets.py) tries the font sizes 24, 23 ... 9 until the text fits into 380 px
-        (400 minus 20 room, before scaling); only if even 9 is too wide, the text is cut
-        with "...". Called at start-up, after a restore and by set_headline.
+        In a narrow window the games button on its left first gives up some of its width (from 400
+        down to 240 px, before scaling). Then fit (widgets.py) tries the font sizes 24, 23 ... 9 until
+        the text fits between that button and the same distance on the right; only if even 9 is too
+        wide, the text is cut with "...". Called at start-up, when the window gets another width,
+        after a restore and by set_headline.
         """
-        shown, size = self.fit.fit(self.headline, px(400) - px(20), list(range(24, 8, -1)), bold=True)
+        half, gap = self.header.winfo_width() // 2, px(16)
+        if half < px(100):
+            half = px(476)                       # not laid out yet: as in the narrowest window
+        need = self.fit.f(24, True).measure(self.headline)
+        width = max(px(240), min(px(400), half - gap - need // 2))
+        if int(self.game_button.cget("width")) != width:
+            self.game_button.configure(width=width)
+            self.update_game_button()
+        shown, size = self.fit.fit(self.headline, 2 * (half - gap - width), list(range(24, 8, -1)), bold=True)
         self.headline_label.config(text=shown, font=font(size, True))
 
     def set_headline(self, text):

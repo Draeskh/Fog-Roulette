@@ -24,6 +24,7 @@ from .animations import Player, Stage, confetti
 from .graphics import (RISK, _mask, alt_button_img, flag_img, frame_img, glow_img, gradient_strip,
                        nameplate_img, panel_metrics, rounded_img, shortcut_img, trophy_img,
                        wins_bar_img)
+from .widgets import fit_text
 from .theme import (ACCENT, ACCENT2, BG, BORDER, CARD, DIM, GOLD, GREEN, GREEN_DARK, LIFE_DARK,
                     LIFE_RED, MUTED, OFF_BAR_A, OFF_BAR_B, PANEL_HEIGHT, SURFACE, TEXT, font, lighten,
                     mix, px, rgb)
@@ -207,6 +208,8 @@ class PortraitView(tk.Canvas):
     shortcuts (portrait_button). Also
     plays the animations for a selected or completed character (animate, animations.py), the
     confetti of earlier versions (burst) and the short animation of the wins bar (wins_changed).
+    In Loadout Randomizer it also has small cards: perks in a row below the name plate and add-ons
+    on top of each other to the right (cards in gamemodes.py; loadout_layout, draw_cards).
     grid.show_character calls show(); everything is drawn in redraw().
     """
     # How many sized pictures the card keeps (self.sized_images). 80: one roll shows up to
@@ -224,8 +227,10 @@ class PortraitView(tk.Canvas):
         self.refs = []
         self.f_name = tkfont.Font(font=font(21, True))   # to measure the name
         self.f_chip = tkfont.Font(font=font(12, True))   # to measure the status text
+        self.f_small = tkfont.Font(font=font(9, True))    # the names of the small cards
         self.f_bar = tkfont.Font(font=font(11, True))     # the text on the wins bar
         self.alt_rect = None                       # where the styles button is (when shown)
+        self.small_tiles = {}                      # the pictures of the small cards: (id, size ...) -> it
         self.sized_images = {}                     # its own size-dependent pictures (see redraw)
         self.short_rects = {}                      # "lives" / "completion" shortcut buttons
         self.short_hover = None                    # the shortcut under the mouse, or None
@@ -278,9 +283,10 @@ class PortraitView(tk.Canvas):
         self.set_short_hover(kind)
 
     def on_click(self, event):
-        """Left click: a shortcut button switches its feature (the gamemode's toggle_shortcut);
+        """Left click: a shortcut button switches its feature (the gamemode's toggle_shortcut; also for
+        the small cards and their locks);
         the styles button opens the style menu just below it (locations.open_style_menu)."""
-        kind = self.over_short(event.x, event.y)
+        kind = None if self.over_alt(event.x, event.y) else self.over_short(event.x, event.y)
         if kind == "pick":
             self.app.mode.next_picking()
             return
@@ -293,6 +299,101 @@ class PortraitView(tk.Canvas):
             self.app.open_style_menu(self.name, self.winfo_rootx() + self.alt_rect[0],
                                      self.winfo_rooty() + self.alt_rect[3] + px(4))
 
+    def loadout_layout(self, w, h):
+        """The places of a loadout on a canvas of w x h, as a dict: size, cx and top of the portrait
+        (as in geometry_for); addon and perk: the picture size of the small cards, with _text: how
+        wide their names can be; boxes: {key of a
+        place: (x, y)} of their upper left corners; repeat: those of the two repetition buttons (above
+        the shortcuts for the perks, next to the lower add-on for the add-ons); name_y: the centre of the name plate; chip_y: that
+        of the status chip. From top to bottom: portrait with the add-ons at its side, name plate, perks,
+        chip, wins bar."""
+        gap, side, text = px(10), px(20), px(15)
+        # The room for the wins bar is always kept: without it, the button above the shortcuts would
+        # touch the last perk.
+        bar, button = px(34), px(30) + px(6)
+        perk = int(max(px(40), min((w - 2 * side - 3 * gap) / 4, h * .15, px(92))))
+        below = px(60) + perk + text + px(10) + px(30) + bar + px(12)
+        size = int(max(px(48), min(h - px(14) - below, w - px(36) - gap - px(100) - button, px(320))))
+        frame = size + px(8)
+        addon = int(max(px(24), min(px(100), (frame - gap) / 2 - text)))
+        column, cell = max(addon, px(90)), (w - 2 * side) // 4     # so wide the names can be
+        right = max(column, (column + addon) // 2 + button)         # with the button next to the add-ons
+        x0 = (w - frame - gap - right) // 2
+        top = max(px(12), (h - below - size) // 2)
+        name_y = top + size + px(34)
+        perk_y = name_y + px(28)
+        boxes = {f"perks{i}": (side + i * cell + (cell - perk) // 2, perk_y) for i in range(4)}
+        for i in range(2):
+            boxes[f"addons{i}"] = (x0 + frame + gap + (column - addon) // 2, top - px(4) + i * (addon + text + gap))
+        x, y = boxes["addons1"]
+        repeat = {"perks": (w - px(14) - px(30), h - px(14) - 2 * px(30) - px(8)),
+                  "addons": (x + addon + px(6), y + addon - px(30))}
+        return {"repeat": repeat, "size": size, "cx": x0 + frame // 2, "top": top, "perk": perk, "addon": addon, "boxes": boxes,
+                "perk_text": cell - px(6), "addon_text": column + px(4),
+                "name_y": name_y, "chip_y": perk_y + perk + text + px(22)}
+
+    def small_tile(self, name, size):
+        """The picture of a small card (kept: a roll shows the same ones many times)."""
+        key = (name, size, self.app.style_of(name))
+        if key not in self.small_tiles:
+            if len(self.small_tiles) > 400:
+                self.small_tiles.clear()
+            self.small_tiles[key] = ImageTk.PhotoImage(self.app.make_tile(name, size, px(9), fast=True))
+        return self.small_tiles[key]
+
+    def draw_cards(self, cards, place, add):
+        """Draws the small cards of a loadout and the lock on the portrait. cards: see cards in
+        gamemodes.py; place: loadout_layout; add: the helper of redraw. The cards of the slot whose list
+        is in the grid have a bright frame."""
+        mode = self.app.mode
+
+        def draw_lock(key, x, y, closed, card):
+            """The little lock with its lower right corner at (x, y) on a card of this size."""
+            lock = int(max(px(17), min(px(26), card * .36)))
+            kind = f"lock:{key}"
+            self.short_rects[kind] = (x - lock, y - lock, x, y)
+            add(shortcut_img("required", lock, closed, self.short_hover == kind), x, y, "se")
+        for slot, row in cards.items():
+            size = place["perk"] if slot == "perks" else place["addon"]
+            wide = place["perk_text"] if slot == "perks" else place["addon_text"]
+            edge = ACCENT2 if mode.focus == slot else mix(ACCENT2, BORDER, .5) \
+                if self.short_hover == f"focus:{slot}" else BORDER
+            kind, picture, on = mode.repeat_shortcut(slot)
+            (x, y), ss = place["repeat"][slot], px(30)
+            self.short_rects[kind] = (x, y, x + ss, y + ss)
+            add(shortcut_img(picture, ss, on, self.short_hover == kind), x, y, "nw")
+            nothing = mode.nothing_fits(slot)
+            for name, closed, key in row:
+                x, y = place["boxes"][key]
+                add(rounded_img(size, size, px(11), CARD, edge, px(2)), x, y, "nw")
+                if name:
+                    add(self.small_tile(name, size - px(8)), x + px(4), y + px(4), "nw")
+                    text = fit_text(self.app.shown_name(name), self.f_small, wide)
+                    self.create_text(x + size / 2, y + size + px(8), text=text, fill=TEXT, font=font(9, True),
+                                     tags="ui")
+                    if self.mode != "rolling" or closed:
+                        draw_lock(key, x + size - px(1), y + size - px(1), closed, size)
+                else:
+                    self.create_text(x + size / 2, y + size / 2, text="?", fill=DIM, tags="ui",
+                                     font=(theme.FONT_FAMILY, -int(size * .4), "bold"))
+                    if nothing:
+                        self.create_text(x + size / 2, y + size + px(8), text="None Available", fill=DIM,
+                                         font=font(9, True), tags="ui")
+        if self.name and (self.mode != "rolling" or mode.main_locked()):
+            half = place["size"] // 2
+            draw_lock("main", place["cx"] + half - px(2), place["top"] + 2 * half - px(2), mode.main_locked(),
+                      place["size"])
+        # Last, because the first one found counts (over_short): the locks lie on these.
+        for slot, row in cards.items():
+            size = place["perk"] if slot == "perks" else place["addon"]
+            boxes = [place["boxes"][key] for _name, _closed, key in row]
+            self.short_rects[f"focus:{slot}"] = (min(x for x, _y in boxes), min(y for _x, y in boxes),
+                                                 max(x for x, _y in boxes) + size,
+                                                 max(y for _x, y in boxes) + size + px(15))
+        half = place["size"] // 2
+        self.short_rects["focus:main"] = (place["cx"] - half, place["top"], place["cx"] + half,
+                                          place["top"] + 2 * half)
+
     def geometry_for(self, w, h):
         """For a canvas of w x h: (picture size, centre x, top y of the picture).
 
@@ -300,6 +401,9 @@ class PortraitView(tk.Canvas):
         leaves room below it for the name plate, the status chip and (when the gamemode has one)
         the wins bar and a second one. The whole block (picture + name + chip + bar) is centred vertically. Used by redraw and burst.
         """
+        if self.app.mode.cards():
+            place = self.loadout_layout(w, h)
+            return place["size"], place["cx"], place["top"]
         # The portrait shrinks to whatever height is left (with room for name + status below)
         bar = px(36) if self.app.mode.wins_bar(None) else 0
         if self.app.mode.second_bar():
@@ -347,6 +451,8 @@ class PortraitView(tk.Canvas):
 
         card = add(sized(rounded_img, w, h, px(24), SURFACE, BORDER, 1), 0, 0, "nw", base)
         size, cx, top = self.geometry_for(w, h)
+        cards = self.app.mode.cards()
+        place = self.loadout_layout(w, h) if cards else None
         cy = top + size // 2
         outer = size + px(8)                       # picture frame: ring + dark mat + picture
         ow, gap = px(4), px(5)                     # ring width, mat width
@@ -370,6 +476,8 @@ class PortraitView(tk.Canvas):
 
         title = self.app.shown_name(self.name) if self.name else "Ready?"
         ny = top + size + px(34)                    # centre of the name plate
+        if cards:
+            cx = w // 2                             # from here on everything is in the middle
         ph = px(42)                                 # name plate, tinted like the picture frame
         # As wide as the name plus room for the rivets, at least 170 px, at most the card
         # (narrower when the button above the shortcuts would touch it).
@@ -386,6 +494,8 @@ class PortraitView(tk.Canvas):
         if self.name and self.mode != "rolling" and self.app.alternates.get(self.name):
             bs = px(38)                             # styles button in the top right corner
             bx, by = w - px(16) - bs, px(16)
+            if cards:                               # there are the add-ons: on the portrait instead
+                bx, by = place["cx"] - size // 2, top
             self.alt_rect = (bx, by, bx + bs, by + bs)   # remembered for clicks (over_alt)
             add(alt_button_img(bs, bool(self.app.style_of(self.name))), bx, by, "nw")
 
@@ -397,10 +507,12 @@ class PortraitView(tk.Canvas):
         elif self.mode == "open":
             text, fg = self.app.mode.status_text(False), MUTED
         else:
-            if self.app.characters:
+            if self.app.mode.playing:
                 text = self.app.mode.empty_text()
             elif self.app.all_files:
                 text = "Everything is excluded"
+            elif self.app.open_game:
+                text = "Nothing of this game"
             else:
                 text = "Add a resource location in Settings"
             fg = MUTED
@@ -413,7 +525,7 @@ class PortraitView(tk.Canvas):
         # Grey text on a plain chip; coloured text on a lightly tinted chip
         chip_fill = CARD if fg == MUTED else mix(fg, SURFACE, 0.82)
         cw, ch = self.f_chip.measure(text) + px(34), px(30)
-        cyy = ny + px(46)
+        cyy = place["chip_y"] if cards else ny + px(46)
         add(rounded_img(cw, ch, ch // 2, chip_fill), cx, cyy)
         self.create_text(cx, cyy, text=text, fill=fg, font=font(12, True), tags="ui")
         wins = self.app.mode.wins_bar(self.name)
@@ -445,6 +557,13 @@ class PortraitView(tk.Canvas):
                 self.short_rects[kind] = (sx, sy, sx + ss, sy + ss)
                 add(shortcut_img(picture, ss, on, self.short_hover == kind), sx, sy, "nw")
         shortcuts = self.app.mode.shortcuts()
+        if cards:                                  # two of them in the lower left corner
+            sx, sy = px(14), h - px(14) - ss
+            for kind, on in shortcuts[2:]:
+                self.short_rects[kind] = (sx, sy, sx + ss, sy + ss)
+                add(shortcut_img(kind, ss, bool(on), self.short_hover == kind), sx, sy, "nw")
+                sx += ss + px(8)
+            shortcuts = shortcuts[:2]
         in_row = 3 if len(shortcuts) <= 3 else 2
         sx, sy = w - px(14) - ss, h - px(14) - ss     # shortcuts, lower right
         for i, (kind, on) in enumerate(shortcuts):
@@ -453,6 +572,8 @@ class PortraitView(tk.Canvas):
             self.short_rects[kind] = (sx, sy, sx + ss, sy + ss)
             add(shortcut_img(kind, ss, bool(on), self.short_hover == kind), sx, sy, "nw")
             sx -= ss + px(8)
+        if cards:
+            self.draw_cards(cards, place, add)
         # sized_images works as a small "least recently used" store: dicts keep the order in
         # which keys were added, so popping a key and adding it again moves it to the end,
         # and the first key is always the oldest one.

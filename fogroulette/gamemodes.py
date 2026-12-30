@@ -17,14 +17,17 @@ What a gamemode owns, and what it does not:
 THE PARTS
 1. Gamemode: the base class. Every gamemode is a class that inherits from it. There is one
    object per gamemode (app.modes, by key), made at start-up. `self.app` is the main window.
+   Its SLOTS say how many cards it picks, and which resource types each of them can be.
 2. ModesMixin: one piece of the main window class FogRoulette (app.py): the drop-down
-   (open_mode_menu) and changing the gamemode (switch_mode).
+   (open_mode_menu), changing the gamemode (switch_mode) and what follows from other resource
+   types (slots_changed).
 
 HOW TO ADD A GAMEMODE
 1. Make a new file with a class that inherits from Picking (picking.py: a Gamemode
    in which characters are rolled, played in order or picked freely; or from Roulette, to change only
    some of its rules). Give it a `key` (used in the saved files: never change it later) and a
-   `name` (shown in the drop-down, and the name of its folders).
+   `name` (shown in the drop-down, and the name of its folders). With other cards than one
+   character, also give it SLOTS.
 2. Fill in the methods below that say "each gamemode".
 3. Add the class to GAMEMODES in app.py. The drop-down, the saves and statistics folders and
    backups then include it by themselves.
@@ -36,6 +39,7 @@ every gamemode in state.json under "gamemodes", the open one under "gamemode" (s
 """
 import tkinter as tk
 from .config import HINT_TEXT, progress_of
+from .resources import TYPE_KEYS
 from .theme import px
 from .widgets import fit_text
 
@@ -48,6 +52,11 @@ class Gamemode:
     """
     key = ""            # used in saved files; must never change
     name = ""           # shown to the user
+    # The slots: the places the gamemode fills with a card, as (key, name, resource types at first).
+    # Every slot can take one or more types (resources.py); Settings > Gameplay > Resource Types
+    # changes them. The key is used in saved files. Most gamemodes have one slot.
+    SLOTS = [("main", "Character", ("characters",))]
+    MIN_HEIGHT = 672    # the least height of the window with this gamemode (before scaling)
     wins_needed = 0     # wins that complete a character, when the gamemode counts them; else 0
     checkpoints = False # does it use the checkpoints (progress()["check"], checkpoint.py)?
 
@@ -55,12 +64,79 @@ class Gamemode:
         """Called once at start-up, before the settings are read and the window is built."""
         self.app = app
         self.panel = None
+        self.slot_types = {key: list(types) for key, _name, types in self.SLOTS}
+
+    # ---------- Slots and their resource types ----------
+    def types(self, slot=None):
+        """The resource types of one slot, or (None) of all slots together, in the order of TYPES
+        (resources.py). Only lists with one of them are offered (list_usable in resource_window.py),
+        and only that part of a list is shown (list_members in state.py)."""
+        chosen = self.slot_types[slot] if slot else [t for types in self.slot_types.values() for t in types]
+        return [k for k in TYPE_KEYS if k in chosen]
+
+    def load_slots(self, data):
+        """Takes over the saved types of the slots ({slot: [types]}). A slot that is missing or
+        has no known type gets what it has at first."""
+        data = data if isinstance(data, dict) else {}
+        for key, _name, first in self.SLOTS:
+            saved = data.get(key) if isinstance(data.get(key), list) else []
+            self.slot_types[key] = [k for k in TYPE_KEYS if k in saved] or list(first)
+
+    def slots_data(self):
+        """The types of the slots as plain data for state.json (a copy of its own)."""
+        return {key: list(types) for key, types in self.slot_types.items()}
+
+    def toggle_slot_type(self, slot, kind):
+        """The buttons of the Resource Types card: a slot takes this type, or no longer. The last
+        one can't be switched off. Progress is kept: what is not shown any more only waits."""
+        if self.app.rolling:
+            return
+        now = self.slot_types[slot]
+        if now == [kind]:
+            self.app.sound.play("locked")
+            return
+        self.slot_types[slot] = [k for k in TYPE_KEYS if (k in now) != (k == kind)]
+        self.app.slots_changed(self)
+
+    # ---------- The list it plays ----------
+    @property
+    def list_id(self):
+        """The id of the list this gamemode plays: its progress and Statistics belong to it. That is
+        the open list; Loadout Randomizer can show another one in the grid (loadout.py)."""
+        return self.app.active_list
+
+    @property
+    def play_list(self):
+        """That list itself (config.new_list_data)."""
+        return self.app.lists[self.list_id]
+
+    @property
+    def playing(self):
+        """The characters in play on it, without the excluded ones."""
+        return self.app.characters
+
+    def list_opened(self, lid):
+        """Each gamemode: lid is the list in the grid now (called by rebuild_active)."""
+
+    def entered(self):
+        """Each gamemode: it was chosen in the drop-down; the open list stays."""
+
+    def match_played(self, result, name):
+        """Each gamemode: character name just won or lost a match; before it is saved."""
+
+    def match_undone(self, result, name):
+        """Each gamemode: such a match was taken back. lost: name can be None."""
+
+    def cards(self):
+        """Each gamemode: {slot: [(id or None, locked, key)]} of the small cards around the portrait
+        (loadout.py), or None."""
+        return None
 
     # ---------- Progress ----------
     def progress(self, lid=None):
         """This gamemode's progress on list lid (None = the open list): see
         config.new_progress. None when the list no longer exists."""
-        lst = self.app.lists.get(lid or self.app.active_list)
+        lst = self.app.lists.get(lid or self.list_id)
         return None if lst is None else progress_of(lst, self.key)
 
     @property
@@ -81,7 +157,14 @@ class Gamemode:
     def is_open(self, lid):
         """True while this gamemode is open together with list lid. Pop-ups that appear a
         moment later check it, because the user may have switched meanwhile."""
-        return self.app.mode is self and self.app.active_list == lid
+        return self.app.mode is self and self.list_id == lid
+
+    def resources_changed(self):
+        """Each gamemode: the images, lists or excluded ones changed. What was picked but is not in
+        play any more has to go. Called by rebuild_active (state.py) and assign.py."""
+
+    def swap_resource(self, old, new):
+        """Each gamemode: id old is new now (None: gone), in what the gamemode saves by itself."""
 
     def is_done(self, name):
         """Each gamemode: is this character shown as completed (and no longer rolled)?"""
@@ -89,7 +172,7 @@ class Gamemode:
 
     def done_set(self):
         """Completed characters that are in play (excluded ones don't count)."""
-        return self.completed & set(self.app.characters)
+        return self.completed & set(self.playing)
 
     def run_lives(self):
         """Each gamemode: how many lives a run starts with, or None without lives. Written into
@@ -150,7 +233,7 @@ class Gamemode:
 
     def can_roll(self):
         """Each gamemode: may a roll start now? (Space works even while a button is grey.)"""
-        return bool(self.app.characters)
+        return bool(self.playing)
 
     def can_select(self, name):
         """Each gamemode: may the user select character name now (a click on its card, or Won! in
@@ -250,13 +333,31 @@ class ModesMixin:
         character. The list stays open. Ignored while rolling. Saves and redraws."""
         if self.rolling or key not in self.modes or self.modes[key] is self.mode:
             return
+        self.active_list = self.mode.list_id     # (Loadout Randomizer may show one of its others)
         self.mode = self.modes[key]
+        self.mode.entered()
         self.show_mode_panel()
+        self.fit_mode_height()
         self.rebuild_active()                    # the pick may have been excluded meanwhile
         self.shown = self.current
         self.save_state()
         self.refresh_all()
         self.sound.play("gamemode")
+        self.mode.opened()
+
+    def slots_changed(self, mode):
+        """A slot of this gamemode takes other resource types now: saves, and when it is open, shows
+        the lists and cards that fit. A list that doesn't fit any more is closed (rebuild_active)."""
+        self.save_state()
+        self.update_mode_cards()
+        if mode is not self.mode:
+            return                               # it is looked at when the gamemode is opened
+        self.hide_undo()                         # it could bring back what is not shown any more
+        self.rebuild_active()
+        self.save_state()
+        self.refresh_all()
+        self.refresh_archive_window()
+        self.refresh_lists_card()
         self.mode.opened()
 
     def show_mode_panel(self):
@@ -268,6 +369,16 @@ class ModesMixin:
                 mode.panel.pack_forget()
         self.mode.panel.pack(side="bottom", fill="x", before=self.portrait)
         self.update_mode_button()
+
+    def fit_mode_height(self):
+        """Sets the least height of the window for the open gamemode, and makes the window higher when
+        it is lower than that (never higher than the screen allows)."""
+        least = min(px(self.mode.MIN_HEIGHT), self.winfo_screenheight() - 80)
+        self.minsize(self.minsize()[0], least)
+        h = self.winfo_height()
+        if 1 < h < least and self.state() == "normal":
+            y = max(0, self.winfo_y() - max(0, self.winfo_rooty() + least - self.winfo_screenheight() + px(48)))
+            self.geometry(f"{self.winfo_width()}x{least}+{self.winfo_x()}+{y}")
 
     def update_mode_button(self):
         """The name on the drop-down, and grey while rolling. Called by update_buttons."""

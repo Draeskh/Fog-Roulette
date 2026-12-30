@@ -48,19 +48,22 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk
 from PIL import ImageTk
-from .config import DEFAULT_WINDOW_SIZE, HINT_TEXT, MAIN_LIST, new_list_data
+from .config import DEFAULT_WINDOW_SIZE, HINT_TEXT, MAIN_LIST, all_lists
 from .version import VERSION
 from .theme import ACCENT, ACCENT2, BG, BORDER, CARD, DEFAULT_HEADLINE, DIM, HEAD_COLOR, MUTED, TEXT, font, px
 from .graphics import DEFAULT_ICON, gradient_strip
 from .images import ImageStore
+from .resources import TYPE_KEYS, set_custom_types
 from .sound import SoundFx
 from .portrait import PortraitView
 from .widgets import DotsButton, FitFonts, MeasuredFont, RoundButton, Splash, TitleBar, UndoBar
 from . import theme
 from .animations import CHOICES
 from .gamemodes import ModesMixin
+from .games import GamesMixin
 from .matchpoint import Matchpoint
 from .checkpoint import Checkpoint
+from .loadout import Loadout
 from .roulette import Roulette
 from .window import WindowMixin
 from .state import StateMixin
@@ -68,6 +71,8 @@ from .grid import GridMixin
 from .dialogs import DialogsMixin
 from .settings import SettingsMixin
 from .locations import LocationsMixin
+from .resource_window import ResourceMixin
+from .assign import AssignMixin
 from .lists import ListsMixin
 from .game import GameMixin
 from .history import HistoryMixin
@@ -77,14 +82,14 @@ from .characters import CharactersMixin
 
 # Every gamemode, in the order of the drop-down; the first one is open at the first start. How to
 # add one is explained in gamemodes.py.
-GAMEMODES = [Roulette, Matchpoint, Checkpoint]
+GAMEMODES = [Roulette, Matchpoint, Checkpoint, Loadout]
 
 
 # The mixins are listed before tk.Tk on purpose: Python looks up a method in the classes from
 # left to right, so a mixin method wins over a tk.Tk method with the same name.
 class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixin,
-                  LocationsMixin, CharactersMixin, ListsMixin, GameMixin, SavesMixin,
-                  HistoryMixin, ModesMixin, tk.Tk):
+                  LocationsMixin, ResourceMixin, AssignMixin, CharactersMixin, ListsMixin, GameMixin, SavesMixin,
+                  HistoryMixin, ModesMixin, GamesMixin, tk.Tk):
     """The Fog Roulette main window: one tk.Tk window plus the methods of all the mixins.
 
     Created once by fog_roulette.py (and by the tests). Every mixin method runs with `self`
@@ -275,9 +280,23 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         self.normal_geometry = None         # last non-maximized geometry
         self.size_job = None
         self.size_buttons = {}
-        self.all_files = []                 # every known character id, in sort order
-        self.lists = {MAIN_LIST: new_list_data("All Characters", None)}   # id -> list data
-        self.list_order = [MAIN_LIST]
+        set_custom_types([])                # your own resource types come with the settings (load_state)
+        # Every known id in sort order, for each resource type (resources.py). all_files (state.py) is
+        # the part the open gamemode can show.
+        self.resources = {kind: [] for kind in TYPE_KEYS}
+        self.char_type = {}                 # id -> its resource type
+        self.loc_info, self.locs_unread = {}, set()    # location id -> what its resource file says /
+        self.game = ""                      # the game that was chosen (a key of game_names), "" = All Games
+        self.game_names, self.game_locs = {}, {}    # key -> name / its location ids (games.py)
+        self.unread_told = set()            # ... locations without one / those the user was told about
+        self.resource_tags = False          # setting: the resource type on every card
+        self.owner_tags = True              # setting: the character a resource belongs to on its card
+        self.owners = {}                    # resource id -> {character name: ids} (assign.py)
+        self.resource_tags_toggle = self.owner_tags_toggle = None    # their On/Off buttons in Settings
+        self.types_box = self.type_button = None   # the rows of the Custom Resource Types card, Add Type
+        self.slot_rows = {}                 # (gamemode key, slot) -> frame of its type buttons (Settings)
+        self.lists = all_lists()            # id -> list data
+        self.list_order = list(self.lists)
         # list id -> (file path, text) last written by save_lists (state.py)
         self.lists_written = {}
         self.active_list = MAIN_LIST
@@ -291,6 +310,7 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         # Their settings, buttons and rules are in these objects.
         self.modes = {cls.key: cls(self) for cls in GAMEMODES}
         self.mode = self.modes[GAMEMODES[0].key]
+        self.game_button = None             # the drop-down with the games, above that one
         self.mode_button = None             # the gamemode drop-down above the portrait
         # Their On/Off buttons and numbers in Settings: (gamemode key, attribute) -> widget
         self.mode_widgets = {}
@@ -324,6 +344,9 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         # state.py); on_main_focus in dialogs.py then leaves the focus alone.
         self.native_dialog_open = False
         self.lists_box = None
+        self.list_sort = "own"              # setting: how the lists are sorted (LIST_SORTS, config.py)
+        self.list_sort_button = None        # its drop-down button in Settings
+        self.list_rows = None               # moves the rows of the Lists card (RowDrag, dragging.py)
         self.lists_card = None
         self.list_buttons = {}
         self.settings_list_sel = MAIN_LIST
@@ -527,8 +550,8 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
     def build_ui(self):
         """Creates all widgets of the main window. Called once from __init__.
 
-        Layout: (custom title bar or a thin colour stripe), a header with the headline and
-        the Settings button, then the main area: the left column (the gamemode drop-down, the
+        Layout: (custom title bar or a thin colour stripe), a header with the drop-down of the games,
+        the headline and the Settings button, then the main area: the left column (the gamemode drop-down, the
         portrait and the panel of the open gamemode) and the right side (list menu, Excluded button, hint and the character grid).
         The buttons under the portrait belong to the gamemode (gamemodes.py, roulette.py); the
         grid events go to grid.py.
@@ -552,16 +575,18 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
 
         header = tk.Frame(self, bg=BG)
         header.pack(fill="x", padx=px(24), pady=(px(10) if self.frameless else px(16), px(12)))
-        # The headline is centred over the main portrait (the left column below is as wide)
-        title_box = tk.Frame(header, bg=BG, width=px(400), height=px(46))
-        title_box.pack(side="left")
-        # pack_propagate(False): the box keeps its fixed size instead of shrinking to the label.
-        title_box.pack_propagate(False)
-        self.headline_label = tk.Label(title_box, text=self.headline, bg=BG, fg=HEAD_COLOR,
+        # Which game is shown (games.py): as wide as the left column below, or a little narrower when
+        # the headline needs the room (apply_headline in settings.py).
+        self.game_button = RoundButton(header, "All Games  \u25be", self.open_game_menu, "neutral",
+                                       width=px(400), height=px(42), size=13)
+        self.game_button.pack(side="left", pady=px(2))
+        # The headline is in the middle of the window, whatever is on its sides.
+        self.headline_label = tk.Label(header, text=self.headline, bg=BG, fg=HEAD_COLOR,
                                        font=font(24, True))
         self.headline_label.place(relx=0.5, rely=0.5, anchor="center")
-        # Shrinks the headline font until the text fits (settings.py).
+        self.header = header
         self.apply_headline()
+        header.bind("<Configure>", lambda e: self.apply_headline())
         # "\u2699" is the gear symbol.
         self.settings_button = RoundButton(header, "\u2699  Settings", self.open_settings,
                                            kind="neutral", width=px(132), height=px(40), size=12)
@@ -573,7 +598,7 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
         # Left column, top to bottom: the gamemode drop-down, the portrait, the panel of the
         # open gamemode (its buttons and bars). The panel is packed before the portrait, so it
         # can never be pushed out of the window by a large portrait (show_mode_panel).
-        # The column is a fixed 400 px wide (scaled); the headline box above uses the same width.
+        # The column is a fixed 400 px wide (scaled); the games button above has the same width.
         left = tk.Frame(main, bg=BG, width=px(400))
         left.pack(side="left", fill="y")
         left.pack_propagate(False)
@@ -759,6 +784,7 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
             except tk.TclError:
                 fade = False
         self.deiconify()
+        self.fit_mode_height()                      # (gamemodes.py)
         if self.pending_zoom is not None:
             # A maximize was asked for while the window was hidden (see zoom in window.py).
             flag, self.pending_zoom = self.pending_zoom, None
@@ -780,7 +806,7 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
     def startup_notices(self):
         """The messages that may be due after start-up, shown one after another: files of
         an older version were moved aside, the settings came from the safety copy, two images with the same name
-        (characters.py), and new or missing characters."""
+        (characters.py), locations without a resource file, and new or missing characters."""
         if self.old_data_moved:
             # Files from before the ids were moved aside (load_state); say so once.
             where, self.old_data_moved = self.old_data_moved, None
@@ -798,6 +824,7 @@ class FogRoulette(WindowMixin, StateMixin, GridMixin, DialogsMixin, SettingsMixi
                      "are in the Problem Log (Settings \u203a Data \u203a Problem Log).")
         if self.pending_dupes:
             self.ask_duplicates()                   # images with the same name (characters.py)
+        self.show_unread_news()                     # locations without a resource file (resource_window.py)
         self.show_scan_news()                       # new / missing characters (characters.py)
 
     def fade_in(self, n):

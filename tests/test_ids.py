@@ -271,7 +271,7 @@ class Step2(unittest.TestCase):
         self.assertEqual(app.ask.titles.count("Characters Changed"), 1)
         before = h.cp.placeholder_image()
         self.assertEqual(app.store.base(h.cp.MISSING_SOURCE).size, before.size)
-        self.assertEqual(sorted(os.listdir(self.pics)), ["01 Alpha.png", "03 Charlie.png"],
+        self.assertEqual(sorted(os.listdir(self.pics)), ["01 Alpha.png", "03 Charlie.png", "fog_roulette.json"],
                          "nothing is written into the folder")
         app = self.restart()                                  # still missing: no new warning
         h.pump(app, 60)
@@ -293,10 +293,11 @@ class Step2(unittest.TestCase):
     def test_start_up_messages_come_one_after_another(self):
         os.remove(os.path.join(self.pics, "01 Alpha.png"))                 # one goes missing
         h.image(os.path.join(self.pics, "04 Bravo.png"), h.RED)             # Bravo twice
-        messages = []
         app = self.app = (h.close(self.app), h.start(answer=True))[1]
-        app.ask = lambda title, message="", **k: messages.append((title, message)) or True
-        app.startup_notices()
+        # They come by themselves 600 ms after the start; on a busy PC h.start takes longer.
+        messages = app.ask.messages
+        h.wait_until(app, lambda: len(messages) >= 2)
+        h.pump(app)                                          # and no third one
         self.assertEqual([t for t, _ in messages], ["Same Name Twice", "Characters Changed"])
         self.assertNotIn("new character", messages[1][1], "the answered image is not 'new'")
         self.assertIn("1 character without an image", messages[1][1])

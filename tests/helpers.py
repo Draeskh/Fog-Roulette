@@ -70,24 +70,40 @@ def image(path, color, size=(240, 320)):
     return path
 
 
-def folder(name, characters, colors=None):
-    """A folder with images named like "01 The Trapper.png". Returns its path."""
+def resource(path, data="characters"):
+    """Writes the resource file of a folder. data: a type, or everything that is in the file."""
+    os.makedirs(path, exist_ok=True)
+    if isinstance(data, str):
+        data = {"fog_roulette_resource": True, "type": data}
+    write_json(os.path.join(path, "fog_roulette.json"), data)
+    return path
+
+
+def folder(name, characters, colors=None, resource_file="characters"):
+    """A folder with images named like "01 The Trapper.png" and a resource file (None: without).
+    Returns its path."""
     path = os.path.join(DATA, name)
     os.makedirs(path, exist_ok=True)
     for i, char in enumerate(characters, 1):
         color = (colors or {}).get(char, (40 + 30 * i % 200, 90, 160))
         image(os.path.join(path, f"{i:02d} {char}.png"), color)
+    if resource_file:
+        resource(path, resource_file)
     return path
 
 
-def make_zip(path, members):
-    """A zip with {file name in the zip: colour}."""
+def make_zip(path, members, resource_file="characters"):
+    """A zip with {file name in the zip: colour} and a resource file at the top (None: without)."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = os.path.join(TMP, "zip_member.png")
     with zipfile.ZipFile(path, "w") as z:
         for name, color in members.items():
             image(tmp, color)
             z.write(tmp, name)
+        if resource_file:
+            if isinstance(resource_file, str):
+                resource_file = {"fog_roulette_resource": True, "type": resource_file}
+            z.writestr("fog_roulette.json", json.dumps(resource_file))
     return path
 
 
@@ -165,14 +181,21 @@ def read_state():
 
 
 class FakeAsk:
-    """Stands in for the app's message boxes: remembers the titles and answers by itself."""
+    """Stands in for the app's message boxes: remembers them (titles, and messages with their
+    text) and answers by itself."""
 
     def __init__(self, answer=True):
-        self.answer, self.titles = answer, []
+        self.answer, self.titles, self.messages = answer, [], []
 
     def __call__(self, title, message="", ok="OK", cancel=None, danger=False, closed=False):
         self.titles.append(title)
+        self.messages.append((title, message))
         return self.answer(title) if callable(self.answer) else self.answer
+
+
+def widgets(top):
+    """A widget and everything inside it, in the order it was made."""
+    return [top] + [w for child in top.winfo_children() for w in widgets(child)]
 
 
 def pump(app, n=10):
